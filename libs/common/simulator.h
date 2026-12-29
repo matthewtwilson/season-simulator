@@ -38,6 +38,8 @@ namespace SIMULATOR {
 		virtual void precalculateProbability(game* g);
 		virtual void simulateOneFutureGame(game* g);
 		virtual void sortTeams();
+		virtual void simulateFutureGames(unsigned long long runs);
+		virtual void output();
 
 		std::vector<game*> playedGames;
 		std::vector<game*> futureGames;
@@ -51,8 +53,6 @@ namespace SIMULATOR {
 		virtual void processTeam(std::string& line);
 		virtual void processPreseasonGame(std::string& line);
 		virtual void processPostseasonGame(std::string& line);
-		virtual void simulateFutureGames(unsigned long long runs);
-		virtual void output();
 		division* getDivision(std::string& name) const;
 		conference* getConference(std::string& name) const;
 

@@ -13,6 +13,9 @@ namespace SIMULATOR {
 		void addResult(std::vector<unsigned int>& result);
 		void addProjectedResult(std::vector<unsigned int>& result);
 		void initializeRecordBuckets(unsigned int sz);
+		void initializePositionBuckets(unsigned int sz);
+		void incrementPositionBucket(unsigned int pos);
+		const std::vector<unsigned int>& getPositionBuckets() const;
 		const std::vector<unsigned int>& getResults() const;
 		const std::vector<unsigned int>& getProjectedResults() const;
 		virtual void cleanupProjections();
@@ -31,6 +34,7 @@ namespace SIMULATOR {
 	protected:
 		//for some just index by # of wins, hockey goes by points (2 for win, 1 for OTL currently), soccer is 3 for a win, 1 for a tie
 		std::vector<unsigned int> recordBuckets;
+		std::vector<unsigned int> positionBuckets;
 		std::vector<unsigned int> results;
 		std::vector<unsigned int> projected_results;
 		unsigned int preseason_points_for, preseason_points_against;

@@ -80,6 +80,11 @@ namespace SIMULATOR {
 		recordBuckets.resize(sz,0);
 	}
 
+	void team::initializePositionBuckets(unsigned int sz)
+	{
+		positionBuckets.assign(sz, 0);
+	}
+
 	const std::vector<unsigned int>& team::getResults() const
 	{
 		return results;
@@ -105,9 +110,20 @@ namespace SIMULATOR {
 		++recordBuckets[x];
 	}
 
+	void team::incrementPositionBucket(unsigned int pos)
+	{
+		assert(pos < positionBuckets.size());
+		++positionBuckets[pos];
+	}
+
 	const std::vector<unsigned int>& team::getRecordBuckets() const
 	{
 		return recordBuckets;
+	}
+
+	const std::vector<unsigned int>& team::getPositionBuckets() const
+	{
+		return positionBuckets;
 	}
 
 	const unsigned int team::getPointsFor() const

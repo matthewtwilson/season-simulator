@@ -1,0 +1,33 @@
+Conferences
+AFC
+NFC
+
+Divisions
+AFC,AFC East
+AFC,AFC North
+NFC,NFC East
+NFC,NFC North
+
+Teams
+AFC East,Buffalo Bills
+AFC East,Miami Dolphins
+AFC North,Baltimore Ravens
+AFC North,Cincinnati Bengals
+NFC East,Dallas Cowboys
+NFC East,Philadelphia Eagles
+NFC North,Detroit Lions
+NFC North,Green Bay Packers
+
+Season
+Buffalo Bills,Miami Dolphins,20,21
+Baltimore Ravens,Cincinnati Bengals,24,17
+Dallas Cowboys,Philadelphia Eagles,28,23
+Detroit Lions,Green Bay Packers,34,20
+Miami Dolphins,Buffalo Bills
+Cincinnati Bengals,Baltimore Ravens
+Philadelphia Eagles,Dallas Cowboys
+Green Bay Packers,Detroit Lions
+Buffalo Bills,Baltimore Ravens
+Miami Dolphins,Cincinnati Bengals
+Dallas Cowboys,Detroit Lions
+Philadelphia Eagles,Green Bay Packers

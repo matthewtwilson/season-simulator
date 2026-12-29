@@ -1,0 +1,19 @@
+Teams
+Arsenal
+Chelsea
+Liverpool
+Manchester City
+
+Season
+Arsenal,Chelsea,2,1
+Liverpool,Manchester City,1,1
+Chelsea,Arsenal
+Manchester City,Liverpool
+Arsenal,Liverpool,0,2
+Chelsea,Manchester City,1,3
+Liverpool,Arsenal
+Manchester City,Chelsea
+Arsenal,Manchester City
+Chelsea,Liverpool
+Manchester City,Arsenal
+Liverpool,Chelsea

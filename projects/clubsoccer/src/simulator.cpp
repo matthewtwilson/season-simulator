@@ -1,6 +1,7 @@
 #include <simulator.h>
 #include <common/game.h>
 #include <common/team.h>
+#include <common/division.h>
 #include <string>
 #include <iostream>
 #include <algorithm>
@@ -11,6 +12,7 @@ namespace SIMULATOR{
 	namespace CLUBSOCCER {
 		simulator::simulator(std::ifstream& infile)
 			: SIMULATOR::simulator(infile)
+			, totalRuns(0)
 		{
 		}
 
@@ -160,6 +162,31 @@ namespace SIMULATOR{
 			}
 		}
 
+		void simulator::simulateFutureGames(unsigned long long runs)
+		{
+			totalRuns = runs;
+			if (divisions.empty())
+			{
+				for (auto t : teams)
+				{
+					t->initializePositionBuckets(static_cast<unsigned int>(teams.size()));
+				}
+			}
+			else
+			{
+				for (auto d : divisions)
+				{
+					auto divTeams = d->getDivisionTeams();
+					for (auto t : divTeams)
+					{
+						t->initializePositionBuckets(static_cast<unsigned int>(divTeams.size()));
+					}
+				}
+			}
+
+			SIMULATOR::simulator::simulateFutureGames(runs);
+		}
+
 		// sortTeams override: identify tied groups and break ties
 		void simulator::sortTeams()
 		{
@@ -184,6 +211,50 @@ namespace SIMULATOR{
 				}
 
 				i = j;
+			}
+
+			if (divisions.empty())
+			{
+				for (size_t p = 0; p < teams.size(); ++p)
+				{
+					teams[p]->incrementPositionBucket(static_cast<unsigned int>(p));
+				}
+			}
+			else
+			{
+				for (auto d : divisions)
+				{
+					auto divTeams = d->getDivisionTeams();
+					// Sort divTeams by points
+					std::sort(divTeams.begin(), divTeams.end(),
+						[this](team* a, team* b)
+						{
+							return calculateRecordBucketFromResults(a->getResults(), a->getProjectedResults()) >
+								calculateRecordBucketFromResults(b->getResults(), b->getProjectedResults());
+						});
+
+					// Break ties within this division
+					size_t dn = divTeams.size();
+					size_t di = 0;
+					while (di < dn)
+					{
+						size_t dj = di + 1;
+						while (dj < dn && key(divTeams[dj]) == key(divTeams[di])) ++dj;
+
+						if (dj - di > 1)
+						{
+							breakTie(divTeams.begin() + di, divTeams.begin() + dj);
+						}
+
+						di = dj;
+					}
+
+					// Record positions for this division
+					for (size_t p = 0; p < divTeams.size(); ++p)
+					{
+						divTeams[p]->incrementPositionBucket(static_cast<unsigned int>(p));
+					}
+				}
 			}
 		}
 
@@ -287,10 +358,67 @@ namespace SIMULATOR{
 				if (A_final != B_final) return A_final > B_final;
 
 				// deterministic fallback
+				if (A != B)
+				{
+					std::cerr << "Resorted to deterministic fallback between " << A->getName() << " and " << B->getName() << std::endl;
+				}
 				return A->getName() < B->getName();
 			};
 
 			std::stable_sort(first, last, compare);
+		}
+
+		void simulator::output()
+		{
+			SIMULATOR::simulator::output();
+
+			std::cout << std::endl;
+			if (divisions.empty())
+			{
+				std::cout << "Team,";
+				for (size_t p = 1; p <= teams.size(); ++p)
+				{
+					std::cout << p << ',';
+				}
+				std::cout << std::endl;
+
+				for (auto t : teams)
+				{
+					std::cout << t->getName() << ',';
+					for (size_t p = 0; p < teams.size(); ++p)
+					{
+						double pct = (totalRuns > 0) ? (static_cast<double>(t->getPositionBuckets()[p]) * 100.0 / totalRuns) : 0.0;
+						std::cout << std::fixed << std::setprecision(1) << pct << "%,";
+					}
+					std::cout << std::endl;
+				}
+			}
+			else
+			{
+				for (auto d : divisions)
+				{
+					auto divTeams = d->getDivisionTeams();
+					std::cout << d->getName() << std::endl;
+					std::cout << "Team,";
+					for (size_t p = 1; p <= divTeams.size(); ++p)
+					{
+						std::cout << p << ',';
+					}
+					std::cout << std::endl;
+
+					for (auto t : divTeams)
+					{
+						std::cout << t->getName() << ',';
+						for (size_t p = 0; p < divTeams.size(); ++p)
+						{
+							double pct = (totalRuns > 0) ? (static_cast<double>(t->getPositionBuckets()[p]) * 100.0 / totalRuns) : 0.0;
+							std::cout << std::fixed << std::setprecision(1) << pct << "%,";
+						}
+						std::cout << std::endl;
+					}
+					std::cout << std::endl;
+				}
+			}
 		}
 
 	}
