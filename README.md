@@ -1,2 +1,227 @@
 # season-simulator
-Simulates a full season or tournament of a sports league.
+
+A config-driven Monte Carlo sports season simulator written in C++17. A single unified `season-simulator` executable simulates regular seasons across different leagues—including generic win/loss leagues, Club Soccer, NHL, and NFL—controlled entirely through built-in presets, an inline `Settings` section in the schedule file, or an external `key=value` config file.
+
+---
+
+## Features
+
+- **Unified Config-Driven Engine**: Control standings points, record-bucket labels, game simulation models, overtime/shootout resolution stages, tiebreakers, and output tables without subclassing.
+- **Built-in League Presets**: `base`, `clubsoccer` (`soccer`), `nhl` (`hockey`), and `nfl`.
+- **Flexible Game Simulation**:
+  - Discrete fixed outcome weights (`fixed_weights`) for simple win/loss or win/loss/tie models.
+  - Poisson goal simulation (`poisson`) from team offense/defense vs. league scoring rate, with configurable home advantage and zero-games-played/zero-goal safety guards.
+  - **Staged Overtime & Shootout Resolution**: Ordered tie-resolution stages when regulation ends tied (e.g., NHL 5-minute OT with `40% / 40% / 20%` home/away/shootout weights, followed by a `50% / 50%` shootout), supporting asymmetric home/away splits and per-stage `counts_goals` flags (OT goals count toward GF/GA; shootout winners do not).
+- **Composable Tiebreakers**: Configurable ordered tiebreaker rules (`head_to_head`, `points_pct`, `regulation_wins`, `regulation_and_ot_wins`, `total_wins`, `goal_diff`, `goals_for`, `net_points`, `net_touchdowns`, `shutouts`, `gd_plus_shutouts`) with configurable final fallback (`coin_flip` or `alphabetical`).
+- **Deterministic Seeding**: Pass `--seed <n>` for reproducible Monte Carlo runs.
+- **Catch2 Test Suite**: Unit and end-to-end acceptance tests integrated via CMake `CTest`.
+
+---
+
+## Building & Testing
+
+### Prerequisites
+- CMake 3.16+
+- A C++17 compiler (GCC, Clang, or MSVC)
+- Catch2 v3 (detected via `find_package(Catch2 3)` if installed, or fetched automatically via CMake `FetchContent`)
+
+### Configure, Build, and Run Tests
+
+Using Ninja (or Makefiles):
+```bash
+cmake -G Ninja -S . -B build-test -DCMAKE_BUILD_TYPE=Release
+cmake --build build-test
+ctest --test-dir build-test --output-on-failure
+```
+
+Using Visual Studio (Windows multi-config):
+```powershell
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+---
+
+## CLI Usage
+
+```
+season-simulator <schedule.txt> <runs> [--preset <name>] [--config <file>] [--seed <n>] [--threads <N>] [--format csv|json] [--output <file>]
+```
+
+| Argument / Flag | Description |
+| :--- | :--- |
+| `<schedule.txt>` | Path to the league schedule file (may include an inline `Settings` section). |
+| `<runs>` | Number of Monte Carlo simulation runs (`>= 1`). |
+| `--preset <name>` | Apply a built-in league preset (`base`, `clubsoccer`, `nhl`, `nfl`). |
+| `--config <file>` | Load an external `key=value` configuration file. |
+| `--seed <n>` | Seed the PRNG (`std::mt19937`) for reproducible output. |
+| `--threads <N>` | Number of worker threads (`>= 1`; multi-threaded execution planned in Milestone 5). |
+| `--format csv\|json` | Output format (`csv` active; `json` planned in Milestone 5). |
+| `--output <file>` | Write simulation output to `<file>` instead of `stdout`. |
+| `-h`, `--help` | Print usage and exit. |
+
+### Configuration Precedence
+Settings are applied in the following order (later items override earlier ones):
+1. Default `base` preset
+2. Inline `Settings` section inside `<schedule.txt>` (where `preset=<name>` resets to that preset and `config=<path>` loads an external file relative to the schedule)
+3. CLI `--preset <name>`
+4. CLI `--config <file>` and other CLI flags (`--format`)
+
+### Quick Examples
+```bash
+# Generic win/loss simulation
+season-simulator sample_input.txt 10000 --seed 42
+
+# NFL preset (W-L-T buckets, 2% tie rate)
+season-simulator sample_input.txt 10000 --preset nfl --seed 42
+
+# Club Soccer preset (Poisson goals, 3-1-0 points, tiebreakers & finish-position odds)
+season-simulator sample_clubsoccer.txt 10000 --preset clubsoccer --seed 42
+
+# NHL schedule with external config override written to a file
+season-simulator nhl_schedule.txt 10000 --config custom_nhl.cfg --seed 42 --output results.csv
+```
+
+---
+
+## Schedule File Format
+
+Schedule files are plain text divided into named sections. Blank lines are ignored.
+
+```text
+Settings
+preset=nhl
+home_advantage=1.05
+
+Conferences
+Eastern
+Western
+
+Divisions
+Eastern,Atlantic
+Western,Central
+
+Teams
+Atlantic,Bruins
+Atlantic,Leafs
+Central,Stars
+Central,Avalanche
+
+Season
+Leafs,Bruins,2,3,OT
+Avalanche,Stars,1,2,SO
+Bruins,Stars
+Leafs,Avalanche,N
+```
+
+### Section Rules
+- **`Settings`** *(optional)*: Zero-dependency `key=value` lines (supports `#` comments). Uses the exact same syntax as external `--config` files.
+- **`Conferences`** *(optional)*: One conference name per line.
+- **`Divisions`** *(optional)*: Either `DivisionName` (no conferences) or `ConferenceName,DivisionName`.
+- **`Teams`**: Either `TeamName` (no divisions) or `DivisionName,TeamName`. An optional trailing `rating=<number>` token sets a manual team rating (e.g., `Atlantic,Bruins,rating=0.65`).
+- **`Season`**:
+  - **Future game**: `Away,Home`
+  - **Played game**: `Away,Home,AwayPts,HomePts`
+  - **Extra positional columns** (controlled by `extra_game_columns`):
+    - `extra_game_columns=finish` (NHL): `Away,Home,AwayPts,HomePts,Finish` where `Finish` is `REG` (default), `OT`, or `SO`.
+    - `extra_game_columns=touchdowns` (NFL): `Away,Home,AwayPts,HomePts,AwayTD,HomeTD`.
+  - **Neutral-site games**: Append `,N` or `,neutral` to any played or future game line (e.g., `Away,Home,N` or `Away,Home,20,21,2,3,N`) to disable home advantage for that game.
+- **`Preseason`** / **`Postseason`** *(section headers recognized; weighted priors and mid-playoff parsing planned in Milestone 4)*.
+
+---
+
+## Built-in Presets
+
+| Preset | Aliases | Outcome Points | Record Labels | Sim Model | Extra Columns | Tie Resolution | Position Table |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`base`** | `default`, `winloss` | `REG_WIN=1` | `W-L` | `fixed_weights` (`0.5,0.5`) | `none` | None | Off |
+| **`nfl`** | — | `REG_WIN=2, TIE=1` | `W-L[-T]` | `fixed_weights` (`0.49,0.49,0.02`) | `touchdowns` | None (ties allowed) | Off |
+| **`clubsoccer`** | `soccer` | `REG_WIN=3, TIE=1` | `points` | `poisson` | `none` | None (draws allowed) | On |
+| **`nhl`** | `hockey` | `RW/OTW/SOW=2, OTL/SOL=1` | `points` | `poisson` | `finish` (`REG`/`OT`/`SO`) | OT (`0.40/0.40/0.20`, counts goals) → SO (`0.50/0.50/0.00`, no goal added) | On |
+
+---
+
+## Configuration Reference (`Settings` & `.cfg` Files)
+
+All keys are case-insensitive, whitespace around `=` is trimmed, and `#` begins a comment.
+
+### General & Input
+| Key | Values | Description |
+| :--- | :--- | :--- |
+| `preset` | `base`, `nfl`, `clubsoccer`, `nhl` | Resets settings to a built-in league preset. |
+| `config` | `<path>` | Loads another `key=value` file (relative paths resolve against the current file's directory). |
+| `extra_game_columns` | `none`, `finish`, `touchdowns` | Positional columns expected after `AwayPts,HomePts` on played games. |
+| `preseason_weight` | float `>= 0` | Strength-prior weight for `Preseason` games (default `0.0`; active in Milestone 4). |
+
+### Outcome Points & Standings
+Tracked outcome types: `REG_WIN` (`win`/`w`), `REG_LOSS` (`loss`/`l`), `TIE` (`draw`/`t`), `OT_WIN` (`otw`), `OT_LOSS` (`otl`), `SO_WIN` (`sow`), `SO_LOSS` (`sol`).
+
+| Key | Values | Description |
+| :--- | :--- | :--- |
+| `points.<outcome>` | unsigned int | Standings points awarded for that outcome (e.g., `points.reg_win=3`, `points.ot_loss=1`). |
+| `record_labels` | `win_loss`, `win_loss_tie`, `points` | Column header style for the record distribution table. |
+| `primary_key` | `points`, `points_pct` | Primary sort metric when ordering standings. |
+
+### Game Simulation & Staged Tie Resolution
+| Key | Values | Description |
+| :--- | :--- | :--- |
+| `sim_model` | `fixed_weights`, `poisson`, `pythagorean`*, `normal`* | Regulation simulation model (*`pythagorean` and `normal` full implementations in Milestone 3). |
+| `fixed_weights` | `h,a` or `h,a,t` | Outcome weights for `fixed_weights` (home win, away win, optional tie). |
+| `home_advantage` | float `> 0` | Multiplier for home offense / inverse multiplier for away offense in `poisson` (default `1.0`). |
+| `pythagorean_exponent` | float `> 0` | Exponent for Pythagorean win expectation (default `2.37`; Milestone 3). |
+| `normal_stddev` | float `> 0` | Score standard deviation for `normal` model (default `10.5`; Milestone 3). |
+| `derive_touchdowns` | `true\|false` | Derive NFL touchdowns as `floor(points / 7)` under `normal` model (Milestone 3). |
+| `tie_stage.<N>` | `name,h,a,c,WIN_OUT,LOSS_OUT[,counts_goals=bool][,strength_scaled=bool]` | 1-indexed tie-resolution stage run when regulation ends tied. `h`, `a`, `c` are weights for home win, away win, and continuing to the next stage (or ending in a `TIE` after the last stage). |
+| `tie_stages` | `none` | Clears all regular-season tie-resolution stages. |
+| `playoff_tie_stage.<N>` | same as `tie_stage.<N>` | Playoff-specific tie-resolution override (e.g., NHL continuous OT with no shootout; Milestone 4). |
+
+#### Example: NHL Custom Asymmetric Overtime & Shootout Weights
+```ini
+Settings
+preset=nhl
+home_advantage=1.04
+tie_stage.1=overtime,0.42,0.38,0.20,OT_WIN,OT_LOSS,counts_goals=true
+tie_stage.2=shootout,0.52,0.48,0.00,SO_WIN,SO_LOSS,counts_goals=false
+```
+
+### Tiebreakers & Output
+| Key | Values | Description |
+| :--- | :--- | :--- |
+| `tiebreakers` | comma-separated list or `none` | Ordered tiebreaker rules: `head_to_head` (`h2h`), `head_to_head_nhl` (`h2h_nhl`), `points_pct`, `regulation_wins` (`rw`), `regulation_and_ot_wins` (`row`), `total_wins` (`wins`), `goal_diff` (`gd`), `goals_for` (`gf`), `net_points` (`pd`), `net_touchdowns` (`net_td`), `shutouts`, `gd_plus_shutouts`, plus NFL rules (`division_win_pct`, `common_games_win_pct`, `conference_win_pct`, `strength_of_victory`, `strength_of_schedule`, `combined_pf_pa_conf_rank`, `combined_pf_pa_league_rank`, `net_points_common`, `net_points_conference`). |
+| `wildcard_tiebreakers` | comma-separated list or `none` | Separate tiebreaker list for wild-card seeding (Milestone 3/4). |
+| `multi_team_tie_mode` | `simultaneous`, `nfl_eliminate_and_restart` | How 3+ team ties are broken (`nfl_eliminate_and_restart` full logic in Milestone 3). |
+| `two_team_only_h2h` | `true\|false` | When `true`, `head_to_head` only applies to 2-team ties (matches Club Soccer rules). |
+| `final_fallback` | `coin_flip`, `alphabetical` | Tiebreaker fallback when all configured rules remain equal. |
+| `output_record_buckets` | `true\|false` | Emit record/points distribution table. |
+| `output_position_buckets` | `true\|false` | Emit league-wide (or per-division) finish-position probability table(s). |
+| `output_playoff_odds` | `true\|false` | Emit playoff berth, seeding, and round-by-round advancement tables (Milestone 4). |
+| `output_format` | `csv`, `json` | Output format (`json` in Milestone 5). |
+
+---
+
+## Project Layout
+
+```text
+season-simulator/
+├── CMakeLists.txt
+├── libs/
+│   ├── CMakeLists.txt
+│   └── common/               # Core library (RAII models, LeagueConfig, CLI parser, simulator)
+├── projects/
+│   └── season-simulator/     # Unified CLI executable
+└── tests/
+    ├── CMakeLists.txt
+    ├── unit/                 # Catch2 unit tests (team, game, division/conference, config, CLI, simulator)
+    └── acceptance/           # Catch2 end-to-end CLI regression tests (base, clubsoccer, nfl, nhl)
+```
+
+---
+
+## Roadmap
+
+- **Milestone 1 (Complete)**: Catch2 v3 unit & acceptance baseline test suite.
+- **Milestone 2 (Complete)**: RAII core modernization, `LeagueConfig` + zero-dependency `key=value` parser, built-in presets (`base`, `clubsoccer`, `nhl`, `nfl`), staged OT/SO simulation, unified `season-simulator` CLI, and retirement of legacy subclasses.
+- **Milestone 3 (Next)**: Full composable tiebreaker engine (NHL odd-game home-drop H2H, complete 12-step NFL division & wild-card tiebreakers with `nfl_eliminate_and_restart`), `pythagorean` and `normal` (+ `floor(points / 7)` TDs) regulation models, and Log5/Pythagorean strength-scaled OT/SO weights.
+- **Milestone 4**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
+- **Milestone 5**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).

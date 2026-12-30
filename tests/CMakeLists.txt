@@ -15,19 +15,16 @@ endif()
 include(Catch)
 
 add_executable(unit_tests
-    unit/test_team.cpp
-    unit/test_game.cpp
+    unit/test_cli.cpp
+    unit/test_config.cpp
     unit/test_division_conference.cpp
+    unit/test_game.cpp
     unit/test_simulator.cpp
+    unit/test_team.cpp
 )
 target_link_libraries(unit_tests PRIVATE
     common
-    nfl_lib
-    clubsoccer_lib
     Catch2::Catch2WithMain
-)
-target_include_directories(unit_tests PRIVATE
-    "${CMAKE_SOURCE_DIR}/projects"
 )
 catch_discover_tests(unit_tests
     TEST_PREFIX "unit::"
@@ -36,25 +33,19 @@ catch_discover_tests(unit_tests
 
 add_executable(acceptance_tests
     acceptance/test_base_acceptance.cpp
-    acceptance/test_nfl_acceptance.cpp
     acceptance/test_clubsoccer_acceptance.cpp
+    acceptance/test_nfl_acceptance.cpp
+    acceptance/test_nhl_acceptance.cpp
 )
 target_link_libraries(acceptance_tests PRIVATE
     common
-    nfl_lib
-    clubsoccer_lib
     Catch2::Catch2WithMain
 )
-target_include_directories(acceptance_tests PRIVATE
-    "${CMAKE_SOURCE_DIR}/projects"
-)
 target_compile_definitions(acceptance_tests PRIVATE
-    BASE_EXE_PATH="$<TARGET_FILE:base>"
-    NFL_EXE_PATH="$<TARGET_FILE:nfl>"
-    CLUBSOCCER_EXE_PATH="$<TARGET_FILE:clubsoccer>"
+    SEASON_SIMULATOR_EXE_PATH="$<TARGET_FILE:season-simulator>"
     PROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
-add_dependencies(acceptance_tests base nfl clubsoccer)
+add_dependencies(acceptance_tests season-simulator)
 catch_discover_tests(acceptance_tests
     TEST_PREFIX "acceptance::"
     DISCOVERY_MODE PRE_TEST

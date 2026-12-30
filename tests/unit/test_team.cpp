@@ -179,3 +179,40 @@ TEST_CASE("team record and position buckets handle boundaries and reinitializati
         CHECK(t.getPositionBuckets().empty());
     }
 }
+
+TEST_CASE("team tracks typed outcomes, touchdowns, and manual rating", "[unit][team]") {
+    team t("Chiefs"); // default kOutcomeCount = 7
+
+    t.addOutcome(SIMULATOR::Outcome::RegWin);
+    t.addOutcome(SIMULATOR::Outcome::OtLoss);
+    t.addProjectedOutcome(SIMULATOR::Outcome::OtWin);
+    t.addProjectedOutcome(SIMULATOR::Outcome::SoLoss);
+
+    CHECK(t.getOutcomeCount(SIMULATOR::Outcome::RegWin) == 1);
+    CHECK(t.getOutcomeCount(SIMULATOR::Outcome::OtLoss) == 1);
+    CHECK(t.getProjectedOutcomeCount(SIMULATOR::Outcome::OtWin) == 1);
+    CHECK(t.getProjectedOutcomeCount(SIMULATOR::Outcome::SoLoss) == 1);
+    CHECK(t.getTotalOutcomeCount(SIMULATOR::Outcome::OtWin) == 1);
+    CHECK(t.getGamesPlayed() == 2);
+    CHECK(t.getProjectedGamesPlayed() == 2);
+
+    t.addTouchdowns(3, 1);
+    t.addProjectedTouchdowns(4, 2);
+    CHECK(t.getTouchdownsFor() == 3);
+    CHECK(t.getTouchdownsAgainst() == 1);
+    CHECK(t.getProjectedTouchdownsFor() == 4);
+    CHECK(t.getProjectedTouchdownsAgainst() == 2);
+
+    CHECK_FALSE(t.getManualRating().has_value());
+    t.setManualRating(0.72);
+    REQUIRE(t.getManualRating().has_value());
+    CHECK(*t.getManualRating() == 0.72);
+
+    t.cleanupProjections();
+    CHECK(t.getProjectedTouchdownsFor() == 0);
+    CHECK(t.getProjectedTouchdownsAgainst() == 0);
+    CHECK(t.getTouchdownsFor() == 3);
+    CHECK(t.getTouchdownsAgainst() == 1);
+    CHECK(t.getProjectedOutcomeCount(SIMULATOR::Outcome::OtWin) == 0);
+    CHECK(t.getOutcomeCount(SIMULATOR::Outcome::RegWin) == 1);
+}

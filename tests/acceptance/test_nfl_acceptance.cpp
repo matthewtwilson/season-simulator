@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <nfl/simulator.h>
+#include <common/simulator.h>
 #include "../test_helpers.h"
 
 #include <filesystem>
@@ -40,14 +40,7 @@ std::vector<std::string> splitCsv(const std::string& line) {
 
 } // namespace
 
-TEST_CASE("nfl executable prints usage on wrong argument count", "[acceptance][nfl]") {
-    auto res = runProcess(NFL_EXE_PATH, {"only_one_arg"});
-    CHECK(res.exitCode == 0);
-    CHECK(res.err.find("usage:") != std::string::npos);
-    CHECK(res.out.empty());
-}
-
-TEST_CASE("nfl executable produces exact output for deterministic completed season with ties", "[acceptance][nfl]") {
+TEST_CASE("season-simulator nfl preset produces exact output for completed season with ties", "[acceptance][nfl]") {
     const std::string input =
         "Conferences\n"
         "AFC\n"
@@ -68,11 +61,9 @@ TEST_CASE("nfl executable produces exact output for deterministic completed seas
         "Patriots,Dolphins,20,23\n";
 
     TempFile tf(input, "nfl_det_");
-    auto res = runProcess(NFL_EXE_PATH, {tf.string(), "10"});
+    auto res = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "10", "--preset", "nfl"});
     REQUIRE(res.exitCode == 0);
 
-    // PPG = (17+24 + 14+14 + 10+27 + 20+23) / 4 = 149 / 4 = 37.25
-    // Bills: 2-0 (bucket 4), Dolphins: 1-1 (bucket 2), Jets: 0-1-1 (bucket 1), Patriots: 0-1-1 (bucket 1)
     const std::string expected =
         "PPG: 37.25\n"
         "Total League Games: 4\n"
@@ -93,10 +84,10 @@ TEST_CASE("nfl executable produces exact output for deterministic completed seas
     CHECK(stripTimingLine(res.out) == expected);
 }
 
-TEST_CASE("nfl executable runs sample_input.txt end-to-end with valid bucket sums", "[acceptance][nfl]") {
+TEST_CASE("season-simulator nfl preset runs sample_input.txt end-to-end with valid bucket sums", "[acceptance][nfl]") {
     const auto samplePath = (std::filesystem::path(PROJECT_SOURCE_DIR) / "sample_input.txt").string();
     const int runs = 200;
-    auto res = runProcess(NFL_EXE_PATH, {samplePath, std::to_string(runs)});
+    auto res = runProcess(SEASON_SIMULATOR_EXE_PATH, {samplePath, std::to_string(runs), "--preset", "nfl", "--seed", "77"});
     REQUIRE(res.exitCode == 0);
 
     auto lines = splitLines(res.out);
@@ -135,20 +126,13 @@ TEST_CASE("nfl executable runs sample_input.txt end-to-end with valid bucket sum
     CHECK(teamsCounted == 8);
 }
 
-TEST_CASE("nfl simulator seeded run on sample_input.txt is deterministic and includes tie possibility", "[acceptance][nfl]") {
-    const auto samplePath = (std::filesystem::path(PROJECT_SOURCE_DIR) / "sample_input.txt");
+TEST_CASE("season-simulator nfl preset seeded run is deterministic and includes tie outcomes", "[acceptance][nfl]") {
+    const auto samplePath = (std::filesystem::path(PROJECT_SOURCE_DIR) / "sample_input.txt").string();
 
-    auto runOnce = [&]() {
-        std::ifstream f(samplePath);
-        REQUIRE(f.is_open());
-        SIMULATOR::NFL::simulator sim(f);
-        sim.seed(2026u);
-        return captureStreams([&]() { sim.processAndRun(500); });
-    };
-
-    auto r1 = runOnce();
-    auto r2 = runOnce();
-    CHECK(r1.out == r2.out);
-    // With 500 runs x 8 future games x 2% tie rate (~80 ties expected), tie labels (-1) must appear
+    auto r1 = runProcess(SEASON_SIMULATOR_EXE_PATH, {samplePath, "500", "--preset", "nfl", "--seed", "2026"});
+    auto r2 = runProcess(SEASON_SIMULATOR_EXE_PATH, {samplePath, "500", "--preset", "nfl", "--seed", "2026"});
+    REQUIRE(r1.exitCode == 0);
+    REQUIRE(r2.exitCode == 0);
+    CHECK(stripTimingLine(r1.out) == stripTimingLine(r2.out));
     CHECK(r1.out.find("-1,") != std::string::npos);
 }

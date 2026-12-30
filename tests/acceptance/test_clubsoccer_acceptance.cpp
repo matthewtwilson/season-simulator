@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
-#include <clubsoccer/simulator.h>
+#include <common/simulator.h>
 #include "../test_helpers.h"
 
 #include <filesystem>
@@ -11,7 +11,6 @@
 #include <vector>
 
 using test_support::TempFile;
-using test_support::captureStreams;
 using test_support::runProcess;
 using test_support::splitLines;
 
@@ -41,14 +40,7 @@ std::vector<std::string> splitCsv(const std::string& line) {
 
 } // namespace
 
-TEST_CASE("clubsoccer executable prints usage on wrong argument count", "[acceptance][clubsoccer]") {
-    auto res = runProcess(CLUBSOCCER_EXE_PATH, {});
-    CHECK(res.exitCode == 0);
-    CHECK(res.err.find("usage:") != std::string::npos);
-    CHECK(res.out.empty());
-}
-
-TEST_CASE("clubsoccer executable produces exact points and position tables for completed season", "[acceptance][clubsoccer]") {
+TEST_CASE("season-simulator clubsoccer preset produces exact points and position tables", "[acceptance][clubsoccer]") {
     const std::string input =
         "Teams\n"
         "Arsenal\n"
@@ -56,15 +48,14 @@ TEST_CASE("clubsoccer executable produces exact points and position tables for c
         "Liverpool\n"
         "\n"
         "Season\n"
-        "Chelsea,Arsenal,1,2\n"     // Arsenal 3 pts (2-1), Chelsea 0 pts (1-2)
-        "Liverpool,Arsenal,0,0\n"   // Arsenal 4 pts (2-1), Liverpool 1 pt (0-0)
-        "Liverpool,Chelsea,1,3\n";  // Chelsea 3 pts (4-3), Liverpool 1 pt (1-3)
+        "Chelsea,Arsenal,1,2\n"
+        "Liverpool,Arsenal,0,0\n"
+        "Liverpool,Chelsea,1,3\n";
 
     TempFile tf(input, "soccer_det_");
-    auto res = runProcess(CLUBSOCCER_EXE_PATH, {tf.string(), "4"});
+    auto res = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "4", "--preset", "clubsoccer"});
     REQUIRE(res.exitCode == 0);
 
-    // PPG = (1+2 + 0+0 + 1+3) / 3 = 7 / 3 = 2.33333
     const std::string expected =
         "PPG: 2.33333\n"
         "Total League Games: 3\n"
@@ -88,10 +79,10 @@ TEST_CASE("clubsoccer executable produces exact points and position tables for c
     CHECK(stripTimingLine(res.out) == expected);
 }
 
-TEST_CASE("clubsoccer executable runs sample_clubsoccer.txt with consistent bucket and position sums", "[acceptance][clubsoccer]") {
+TEST_CASE("season-simulator clubsoccer preset runs sample_clubsoccer.txt with valid sums", "[acceptance][clubsoccer]") {
     const auto samplePath = (std::filesystem::path(PROJECT_SOURCE_DIR) / "sample_clubsoccer.txt").string();
     const int runs = 200;
-    auto res = runProcess(CLUBSOCCER_EXE_PATH, {samplePath, std::to_string(runs)});
+    auto res = runProcess(SEASON_SIMULATOR_EXE_PATH, {samplePath, std::to_string(runs), "--preset", "clubsoccer", "--seed", "123"});
     REQUIRE(res.exitCode == 0);
 
     auto lines = splitLines(res.out);
@@ -101,7 +92,6 @@ TEST_CASE("clubsoccer executable runs sample_clubsoccer.txt with consistent buck
     CHECK(lines[3] == "Teams: 4");
     CHECK(lines[4] == "Team Season Length: 6");
 
-    // Find record table header ("Team,...") and position table header ("Team,1,2,3,4,")
     size_t recordHeaderIdx = 0;
     size_t posHeaderIdx = 0;
     for (size_t i = 6; i < lines.size(); ++i) {
@@ -114,7 +104,6 @@ TEST_CASE("clubsoccer executable runs sample_clubsoccer.txt with consistent buck
     REQUIRE(recordHeaderIdx > 6);
     REQUIRE(posHeaderIdx > recordHeaderIdx);
 
-    // Check record buckets sum to runs for all 4 teams
     for (size_t i = recordHeaderIdx + 1; i < recordHeaderIdx + 5; ++i) {
         auto cells = splitCsv(lines[i]);
         REQUIRE(cells.size() >= 2);
@@ -127,7 +116,6 @@ TEST_CASE("clubsoccer executable runs sample_clubsoccer.txt with consistent buck
         CHECK(sum == runs);
     }
 
-    // Check position percentages sum to ~100.0% for all 4 teams
     for (size_t i = posHeaderIdx + 1; i < posHeaderIdx + 5; ++i) {
         auto cells = splitCsv(lines[i]);
         REQUIRE(cells.size() >= 5);
@@ -143,20 +131,33 @@ TEST_CASE("clubsoccer executable runs sample_clubsoccer.txt with consistent buck
     }
 }
 
-TEST_CASE("clubsoccer simulator seeded run on 2026_8G.txt is reproducible", "[acceptance][clubsoccer]") {
-    const auto samplePath = (std::filesystem::path(PROJECT_SOURCE_DIR) / "2026_8G.txt");
+TEST_CASE("season-simulator clubsoccer preset seeded run is reproducible including zero-goal team", "[acceptance][clubsoccer]") {
+    const std::string schedule =
+        "Teams\n"
+        "Bulldogs\n"
+        "Legends\n"
+        "MASC\n"
+        "Panthers\n"
+        "Northwest\n"
+        "\n"
+        "Season\n"
+        "Northwest,Bulldogs,0,3\n"
+        "Panthers,Legends,0,1\n"
+        "MASC,Panthers,3,1\n"
+        "Northwest,Legends,0,3\n"
+        "Legends,Bulldogs,1,1\n"
+        "Northwest,MASC\n"
+        "Bulldogs,Legends\n"
+        "Panthers,Bulldogs\n"
+        "Northwest,Panthers\n";
 
-    auto runOnce = [&]() {
-        std::ifstream f(samplePath);
-        REQUIRE(f.is_open());
-        SIMULATOR::CLUBSOCCER::simulator sim(f);
-        sim.seed(42u);
-        return captureStreams([&]() { sim.processAndRun(200); });
-    };
+    TempFile tf(schedule, "soccer_zero_goal_");
 
-    auto r1 = runOnce();
-    auto r2 = runOnce();
-    CHECK(r1.out == r2.out);
+    auto r1 = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "200", "--preset", "clubsoccer", "--seed", "42"});
+    auto r2 = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "200", "--preset", "clubsoccer", "--seed", "42"});
+    REQUIRE(r1.exitCode == 0);
+    REQUIRE(r2.exitCode == 0);
+    CHECK(stripTimingLine(r1.out) == stripTimingLine(r2.out));
     CHECK(r1.out.find("Teams: 5") != std::string::npos);
     CHECK(r1.out.find("Team,1,2,3,4,5,") != std::string::npos);
 }

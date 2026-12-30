@@ -1,9 +1,18 @@
-file(GLOB INC_FILES "common/*.h")
-file(GLOB SRC_FILES "common/src/*.cpp")
-
 add_library(common STATIC
-    ${INC_FILES}
-    ${SRC_FILES}
+    common/cli.h
+    common/conference.h
+    common/config.h
+    common/division.h
+    common/game.h
+    common/simulator.h
+    common/team.h
+    common/src/cli.cpp
+    common/src/conference.cpp
+    common/src/config.cpp
+    common/src/division.cpp
+    common/src/game.cpp
+    common/src/simulator.cpp
+    common/src/team.cpp
 )
 
 # Make sure these libraries are available to dependents

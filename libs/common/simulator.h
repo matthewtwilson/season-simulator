@@ -1,63 +1,93 @@
 #pragma once
-#include <fstream>
-#include <sstream>
-#include <map>
-#include <vector>
-#include <utility>
+
+#include "config.h"
+#include <istream>
+#include <memory>
 #include <random>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace SIMULATOR {
-	class team;
-	class division;
-	class conference;
-	class game;
 
-	class simulator
-	{
-	public:
-		simulator(std::ifstream& infile);
-		~simulator();
-		virtual void processAndRun(unsigned long long runs);
-		// allow external code (tests) to seed the RNG deterministically
-		void seed(unsigned int s);
-	protected:
-		virtual team* createTeam(const std::string& inName); //factory method
-		virtual division* createDivision(const std::string& inName); //factory method
-		virtual conference* createConference(const std::string& inName); //factory method
+class team;
+class division;
+class conference;
+class game;
 
-		std::vector<team*> teams;
-		std::vector<conference*> conferences;
-		std::vector<division*> divisions;
-		std::vector<std::pair<bool, std::string>> recordLabels;
-		virtual void initializeRecordLabels(unsigned int seasonLength);
-		virtual void initialOutput();
-		virtual unsigned int calculateRecordBucketFromResults(const std::vector<unsigned int>& real, const std::vector<unsigned int>& proj) const;
-		virtual void processRegularSeasonGame(std::string& line);
-		team* getTeam(std::string& name) const;
-		virtual game* createGame(team* home, team* away, const unsigned int home_points, const unsigned int away_points, const bool preseason); //factory method
-		virtual void precalculateProbability(game* g);
-		virtual void simulateOneFutureGame(game* g);
-		virtual void sortTeams();
-		virtual void simulateFutureGames(unsigned long long runs);
-		virtual void output();
+class simulator
+{
+public:
+    explicit simulator(std::istream& infile);
+    simulator(std::istream& infile,
+              LeagueConfig initialConfig,
+              std::vector<std::string> cliOverrideLines = {},
+              std::string scheduleBaseDir = "");
+    ~simulator();
 
-		std::vector<game*> playedGames;
-		std::vector<game*> futureGames;
-		unsigned int points;
-		std::mt19937 gen;
-	private:
-		void processFile();
-		void runSimulation(unsigned long long runs);
-		virtual void processConference(std::string& line);
-		virtual void processDivision(std::string& line);
-		virtual void processTeam(std::string& line);
-		virtual void processPreseasonGame(std::string& line);
-		virtual void processPostseasonGame(std::string& line);
-		division* getDivision(std::string& name) const;
-		conference* getConference(std::string& name) const;
+    void processAndRun(unsigned long long runs);
+    void seed(unsigned int s);
+    const LeagueConfig& getConfig() const;
 
-		std::ifstream& file;
+protected:
+    team* createTeam(const std::string& inName);
+    division* createDivision(const std::string& inName);
+    conference* createConference(const std::string& inName);
+    game* createGame(team* home, team* away, unsigned int home_points, unsigned int away_points, bool preseason);
 
-	};
+    void initializeRecordLabels(unsigned int seasonLength);
+    unsigned int calculateRecordBucketFromResults(const std::vector<unsigned int>& real,
+                                                  const std::vector<unsigned int>& proj) const;
+    double calculatePrimarySortKey(const team* t) const;
 
-}
+    void processRegularSeasonGame(const std::string& line);
+    void precalculateProbability(game* g);
+    void simulateOneFutureGame(game* g);
+    void resolveTiedGame(game* g, unsigned int homeGoals, unsigned int awayGoals, bool trackGoals);
+    void sortTeams();
+    void breakTie(std::vector<team*>::iterator first, std::vector<team*>::iterator last);
+    void simulateFutureGames(unsigned long long runs);
+    void output();
+
+    team* getTeam(const std::string& name) const;
+    division* getDivision(const std::string& name) const;
+    conference* getConference(const std::string& name) const;
+
+    std::vector<std::unique_ptr<team>> teamStorage;
+    std::vector<team*> teams;
+    std::vector<std::unique_ptr<conference>> conferences;
+    std::vector<std::unique_ptr<division>> divisions;
+    std::vector<std::unique_ptr<game>> playedGames;
+    std::vector<std::unique_ptr<game>> futureGames;
+
+    std::vector<std::pair<bool, std::string>> recordLabels;
+    unsigned int points;
+    unsigned long long totalRuns;
+    std::mt19937 gen;
+    LeagueConfig config;
+
+private:
+    void processFile();
+    void runSimulation(unsigned long long runs);
+    void applyCliOverridesOnce();
+    void processSetting(const std::string& line);
+    void processConference(const std::string& line);
+    void processDivision(const std::string& line);
+    void processTeam(const std::string& line);
+    void processPreseasonGame(const std::string& line);
+    void processPostseasonGame(const std::string& line);
+
+    int headToHeadPointsBetween(const team* a, const team* b) const;
+    int headToHeadMiniTablePoints(const team* target,
+                                  std::vector<team*>::iterator first,
+                                  std::vector<team*>::iterator last) const;
+    unsigned int getTeamTotalPoints(const team* t) const;
+    double getTeamPointsPct(const team* t) const;
+
+    std::istream& file;
+    std::vector<std::string> cliOverrideLines;
+    std::string scheduleBaseDir;
+    bool cliOverridesApplied;
+};
+
+} // namespace SIMULATOR

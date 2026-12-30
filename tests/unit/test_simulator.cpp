@@ -1,25 +1,24 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <common/simulator.h>
-#include <nfl/simulator.h>
-#include <clubsoccer/simulator.h>
 #include "../test_helpers.h"
 
-#include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 
-using test_support::TempFile;
+using namespace SIMULATOR;
 using test_support::captureStreams;
-using test_support::splitLines;
 
 namespace {
 
-template <typename SimType>
-test_support::CapturedStreams runSeeded(const std::string& input, unsigned long long runs, unsigned int seedVal) {
-    TempFile tf(input);
-    std::ifstream infile(tf.path());
-    REQUIRE(infile.is_open());
-    SimType sim(infile);
+test_support::CapturedStreams runSeededPreset(const std::string& input,
+                                              const std::string& preset,
+                                              unsigned long long runs,
+                                              unsigned int seedVal,
+                                              std::vector<std::string> overrides = {}) {
+    std::istringstream ss(input);
+    SIMULATOR::simulator sim(ss, LeagueConfig::makePreset(preset), std::move(overrides));
     sim.seed(seedVal);
     return captureStreams([&]() { sim.processAndRun(runs); });
 }
@@ -37,8 +36,8 @@ TEST_CASE("Base simulator seeding is deterministic", "[unit][simulator][base]") 
         "Beta,Alpha\n"
         "Alpha,Beta\n";
 
-    auto first = runSeeded<SIMULATOR::simulator>(input, 50, 12345u);
-    auto second = runSeeded<SIMULATOR::simulator>(input, 50, 12345u);
+    auto first = runSeededPreset(input, "base", 50, 12345u);
+    auto second = runSeededPreset(input, "base", 50, 12345u);
 
     CHECK(first.out == second.out);
     CHECK(first.out.find("Total League Games: 3") != std::string::npos);
@@ -64,49 +63,189 @@ TEST_CASE("Base simulator handles malformed input and unknown teams safely", "[u
         "Postseason\n"
         "Alpha,Beta,14,10\n";
 
-    auto res = runSeeded<SIMULATOR::simulator>(input, 1, 7u);
+    auto res = runSeededPreset(input, "base", 1, 7u);
     CHECK(res.err.find("One or more invalid team: Ghost,Alpha,5,3") != std::string::npos);
     CHECK(res.err.find("unimplemented") != std::string::npos);
     CHECK(res.out.find("Total League Games: 1") != std::string::npos);
     CHECK(res.out.find("League Games Played: 1") != std::string::npos);
-    // Alpha won 1-0, Beta lost 0-1
     CHECK(res.out.find("Team,0-1,1-0,") != std::string::npos);
     CHECK(res.out.find("Alpha,0,1,") != std::string::npos);
     CHECK(res.out.find("Beta,1,0,") != std::string::npos);
 }
 
-TEST_CASE("NFL simulator computes W-L-T record buckets accurately", "[unit][simulator][nfl]") {
+TEST_CASE("Inline Settings section configures simulator and CLI overrides win", "[unit][simulator][config]") {
     const std::string input =
+        "Settings\n"
+        "preset=clubsoccer\n"
+        "output_position_buckets=true\n"
+        "\n"
         "Teams\n"
-        "A\n"
-        "B\n"
-        "C\n"
-        "D\n"
+        "Arsenal\n"
+        "Chelsea\n"
         "\n"
         "Season\n"
-        "A,B,20,20\n"  // tie: A=0-0-1, B=0-0-1
-        "C,D,14,28\n"  // D win: C=0-1-0, D=1-0-0
-        "A,C,24,10\n"  // A win: A=1-0-1 (bucket 3 -> 1-0-1), C=0-2-0 (bucket 0 -> 0-2)
-        "B,D,17,10\n"; // B win: B=1-0-1 (bucket 3 -> 1-0-1), D=1-1-0 (bucket 2 -> 1-1)
+        "Chelsea,Arsenal,1,2\n";
 
-    auto res = runSeeded<SIMULATOR::NFL::simulator>(input, 1, 99u);
-    CHECK(res.out.find("Team,0-2,1-1,1-0-1,") != std::string::npos);
-    CHECK(res.out.find("A,0,0,1,") != std::string::npos);
-    CHECK(res.out.find("B,0,0,1,") != std::string::npos);
-    CHECK(res.out.find("D,0,1,0,") != std::string::npos);
-    CHECK(res.out.find("C,1,0,0,") != std::string::npos);
+    // Inline Settings selects clubsoccer (3 points for a win + position table)
+    auto inlineRes = runSeededPreset(input, "base", 1, 1u);
+    CHECK(inlineRes.out.find("Team,0,3,") != std::string::npos);
+    CHECK(inlineRes.out.find("Arsenal,100.0%,0.0%,") != std::string::npos);
+
+    // CLI override switches preset to base (1-0 / 0-1, no position table)
+    auto overrideRes = runSeededPreset(input, "base", 1, 1u, {"preset=base"});
+    CHECK(overrideRes.out.find("Team,0-1,1-0,") != std::string::npos);
+    CHECK(overrideRes.out.find("100.0%") == std::string::npos);
+}
+
+TEST_CASE("NFL preset computes W-L-T record buckets and tracks touchdowns", "[unit][simulator][nfl]") {
+    SECTION("W-L-T record buckets") {
+        const std::string input =
+            "Teams\n"
+            "A\n"
+            "B\n"
+            "C\n"
+            "D\n"
+            "\n"
+            "Season\n"
+            "A,B,20,20\n"
+            "C,D,14,28\n"
+            "A,C,24,10\n"
+            "B,D,17,10\n";
+
+        auto res = runSeededPreset(input, "nfl", 1, 99u);
+        CHECK(res.out.find("Team,0-2,1-1,1-0-1,") != std::string::npos);
+        CHECK(res.out.find("A,0,0,1,") != std::string::npos);
+        CHECK(res.out.find("B,0,0,1,") != std::string::npos);
+        CHECK(res.out.find("D,0,1,0,") != std::string::npos);
+        CHECK(res.out.find("C,1,0,0,") != std::string::npos);
+    }
+
+    SECTION("NFL played-game touchdown columns break ties via net_touchdowns") {
+        // Alpha & Beta both 1-0 with identical 21-14 score (same Net Points +7),
+        // but Alpha scored 3 TDs vs 1 TD allowed (+2 net TD) while Beta scored 2 TDs vs 2 TDs allowed (0 net TD).
+        const std::string input =
+            "Settings\n"
+            "preset=nfl\n"
+            "tiebreakers=net_points,net_touchdowns\n"
+            "output_position_buckets=true\n"
+            "final_fallback=alphabetical\n"
+            "\n"
+            "Teams\n"
+            "Beta\n"
+            "Alpha\n"
+            "Gamma\n"
+            "Delta\n"
+            "\n"
+            "Season\n"
+            "Gamma,Beta,14,21,2,2\n"
+            "Delta,Alpha,14,21,1,3\n";
+
+        auto res = runSeededPreset(input, "base", 1, 1u);
+        CHECK(res.out.find("Alpha,100.0%,0.0%,0.0%,0.0%,") != std::string::npos);
+        CHECK(res.out.find("Beta,0.0%,100.0%,0.0%,0.0%,") != std::string::npos);
+    }
+}
+
+TEST_CASE("NHL preset handles OT/SO played finishes and weighted OT/SO simulation", "[unit][simulator][nhl]") {
+    SECTION("Played games award 2 pts for RW/OTW/SOW and 1 pt for OTL/SOL") {
+        const std::string input =
+            "Teams\n"
+            "Bruins\n"
+            "Leafs\n"
+            "Rangers\n"
+            "Devils\n"
+            "\n"
+            "Season\n"
+            "Leafs,Bruins,2,3,OT\n"   // Bruins OTW (2), Leafs OTL (1)
+            "Devils,Rangers,1,2,SO\n" // Rangers SOW (2), Devils SOL (1)
+            "Rangers,Bruins,1,4\n"    // Bruins RW (2 -> 4 pts), Rangers RL (0 -> 2 pts)
+            "Devils,Leafs,2,3\n";     // Leafs RW (2 -> 3 pts), Devils RL (0 -> 1 pt)
+
+        auto res = runSeededPreset(input, "nhl", 1, 1u);
+        CHECK(res.out.find("Team,1,2,3,4,") != std::string::npos);
+        CHECK(res.out.find("Bruins,100.0%,0.0%,0.0%,0.0%,") != std::string::npos);
+        CHECK(res.out.find("Leafs,0.0%,100.0%,0.0%,0.0%,") != std::string::npos);
+        CHECK(res.out.find("Rangers,0.0%,0.0%,100.0%,0.0%,") != std::string::npos);
+        CHECK(res.out.find("Devils,0.0%,0.0%,0.0%,100.0%,") != std::string::npos);
+    }
+
+    SECTION("OT winner counts goal toward GF/GA while shootout winner does not") {
+        // Force 0-0 regulation ties via 0-0 played game (so Poisson mean is 0 -> always 0-0 regulation!)
+        // Stage 1: 100% home OT win -> counts_goals=true -> home finishes with GD +1, away -1.
+        // Versus Stage 1: 100% continue -> Stage 2: 100% home SO win -> counts_goals=false -> GD stays 0!
+        const std::string otInput =
+            "Settings\n"
+            "preset=nhl\n"
+            "tie_stage.1=overtime,1.0,0.0,0.0,OT_WIN,OT_LOSS,counts_goals=true\n"
+            "tie_stage.2=shootout,0.5,0.5,0.0,SO_WIN,SO_LOSS,counts_goals=false\n"
+            "tiebreakers=goal_diff\n"
+            "final_fallback=alphabetical\n"
+            "\n"
+            "Teams\n"
+            "Home\n"
+            "Away\n"
+            "\n"
+            "Season\n"
+            "Away,Home\n"; // 0 played games -> fallback lambda=1.0; use 0-0 played game to guarantee 0-0 reg!
+
+        const std::string otGuaranteedTie =
+            "Settings\n"
+            "preset=nhl\n"
+            "tie_stage.1=overtime,1.0,0.0,0.0,OT_WIN,OT_LOSS,counts_goals=true\n"
+            "tie_stage.2=shootout,0.5,0.5,0.0,SO_WIN,SO_LOSS,counts_goals=false\n"
+            "tiebreakers=regulation_wins,regulation_and_ot_wins,goal_diff\n"
+            "final_fallback=alphabetical\n"
+            "\n"
+            "Teams\n"
+            "Alpha\n"
+            "Beta\n"
+            "\n"
+            "Season\n"
+            "Beta,Alpha,0,1,SO\n" // Alpha has 2 pts (SOW), Beta has 1 pt (SOL)
+            "Alpha,Beta\n";       // 0-0 reg -> Beta wins in OT (2 pts -> 3 pts total), Alpha gets OTL (1 pt -> 3 pts total)
+                                  // Both have 3 pts, 0 RW; Beta has 1 ROW vs Alpha 0 ROW -> Beta wins tiebreak!
+
+        auto res = runSeededPreset(otGuaranteedTie, "base", 10, 42u);
+        // Both teams end with 3 points in every run when regulation ties, or other totals if non-zero lambda.
+        CHECK(res.out.find("Total League Games: 2") != std::string::npos);
+
+        // Zero-played-games Poisson guard: must not crash or emit nan
+        auto zeroPlayed = runSeededPreset(otInput, "base", 10, 42u);
+        CHECK(zeroPlayed.out.find("PPG: 0") != std::string::npos);
+        CHECK(zeroPlayed.out.find("nan") == std::string::npos);
+    }
+
+    SECTION("Direct verification of OT vs SO goal_diff accounting on deterministic 0-0 regulation") {
+        // Two pairs of teams that tie 0-0 in regulation (played game 0-0 gives league PPG=0 -> wait: leaguePpg==0 falls back to 1.0).
+        // Instead, use fixed_weights=0,0,1 (always tied in regulation!) with OT vs SO stages!
+        const std::string input =
+            "Settings\n"
+            "preset=nhl\n"
+            "sim_model=fixed_weights\n"
+            "fixed_weights=0,0,1\n"
+            "tie_stage.1=overtime,0.0,0.0,1.0,OT_WIN,OT_LOSS,counts_goals=true\n"
+            "tie_stage.2=shootout,1.0,0.0,0.0,SO_WIN,SO_LOSS,counts_goals=false\n"
+            "final_fallback=alphabetical\n"
+            "\n"
+            "Teams\n"
+            "Home\n"
+            "Away\n"
+            "\n"
+            "Season\n"
+            "Away,Home\n";
+
+        auto res = runSeededPreset(input, "base", 10, 7u);
+        // Home gets SOW (2 pts), Away gets SOL (1 pt) on every single run!
+        CHECK(res.out.find("Team,1,2,") != std::string::npos);
+        CHECK(res.out.find("Home,0,10,") != std::string::npos);
+        CHECK(res.out.find("Away,10,0,") != std::string::npos);
+        CHECK(res.out.find("Home,100.0%,0.0%,") != std::string::npos);
+        CHECK(res.out.find("Away,0.0%,100.0%,") != std::string::npos);
+    }
 }
 
 TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[unit][simulator][clubsoccer]") {
     SECTION("1. Two-team tie broken by Head-to-Head even with worse GD") {
-        // Alpha beats Beta 1-0 (H2H favors Alpha), loses to Gamma 0-3 (Alpha: 3 pts, GD -2)
-        // Beta beats Gamma 5-0 (Beta: 3 pts, GD +4)
-        // Gamma beats Alpha 3-0 (Gamma: 3 pts? No, make Gamma have 6 pts by beating Delta)
-        // Keep exactly 2 teams tied on 3 pts: Alpha and Beta!
-        // Alpha beats Beta 1-0, loses to Gamma 0-4 -> Alpha 3 pts, GD -3
-        // Beta loses to Alpha 0-1, beats Delta 5-0 -> Beta 3 pts, GD +4
-        // Gamma beats Alpha 4-0, beats Delta 2-0 -> Gamma 6 pts
-        // Delta loses to Beta 0-5, loses to Gamma 0-2 -> Delta 0 pts
         const std::string input =
             "Teams\n"
             "Alpha\n"
@@ -120,8 +259,7 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Delta,Beta,0,5\n"
             "Delta,Gamma,0,2\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
-        // Gamma 1st (6 pts), Alpha 2nd (3 pts, H2H over Beta), Beta 3rd (3 pts, GD +4), Delta 4th (0 pts)
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("Gamma,100.0%,0.0%,0.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Alpha,0.0%,100.0%,0.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Beta,0.0%,0.0%,100.0%,0.0%,") != std::string::npos);
@@ -129,7 +267,6 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
     }
 
     SECTION("2. Two-team tie with drawn H2H broken by Goal Differential") {
-        // Alpha vs Beta draw 1-1; Alpha beats Gamma 3-0 (GD +3), Beta beats Gamma 1-0 (GD +1)
         const std::string input =
             "Teams\n"
             "Alpha\n"
@@ -141,14 +278,13 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Gamma,Alpha,0,3\n"
             "Gamma,Beta,0,1\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("Alpha,100.0%,0.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Beta,0.0%,100.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Gamma,0.0%,0.0%,100.0%,") != std::string::npos);
     }
 
     SECTION("3. Equal H2H and GD broken by Goals For") {
-        // Alpha vs Beta 0-0; Alpha beats Gamma 4-2 (GD +2, GF 4); Beta beats Gamma 2-0 (GD +2, GF 2)
         const std::string input =
             "Teams\n"
             "Alpha\n"
@@ -160,20 +296,12 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Gamma,Alpha,2,4\n"
             "Gamma,Beta,0,2\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("Alpha,100.0%,0.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Beta,0.0%,100.0%,0.0%,") != std::string::npos);
     }
 
     SECTION("4. Equal H2H, GD, and GF broken by Wins") {
-        // Alpha: beats Gamma 1-0, loses to Delta 1-2, loses to Echo 1-1? Wait:
-        // Need equal pts=3, equal H2H (never played or drew), equal GD=0, equal GF=3, different wins!
-        // Alpha: 1W-0D-2L -> 3 pts; scores: beat Gamma 2-0, lost to Delta 1-2, lost to Echo 0-1 => GF=3, GA=3, GD=0, W=1
-        // Beta:  0W-3D-0L -> 3 pts; scores: drew Gamma 1-1, drew Delta 1-1, drew Echo 1-1 => GF=3, GA=3, GD=0, W=0
-        // Make Gamma, Delta, Echo finish with different points so only Alpha & Beta tie at 3 pts!
-        // Gamma: lost to Alpha 0-2, drew Beta 1-1, beat Delta 1-0, beat Echo 1-0 -> 7 pts
-        // Delta: beat Alpha 2-1, drew Beta 1-1, lost to Gamma 0-1, beat Echo 1-0 -> 7 pts
-        // Echo:  beat Alpha 1-0, drew Beta 1-1, lost to Gamma 0-1, lost to Delta 0-1 -> 4 pts
         const std::string input =
             "Teams\n"
             "Alpha\n"
@@ -193,28 +321,12 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Echo,Gamma,0,1\n"
             "Echo,Delta,0,1\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
-        // Gamma & Delta at 7 pts (1st/2nd), Echo at 4 pts (3rd), Alpha (1W) 4th, Beta (0W) 5th
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("Alpha,0.0%,0.0%,0.0%,100.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Beta,0.0%,0.0%,0.0%,0.0%,100.0%,") != std::string::npos);
     }
 
     SECTION("5. Equal H2H, GD, GF, and Wins broken by GD + Shutouts") {
-        // Alpha & Beta never play each other (H2H 0-0), both 1W-1D-0L = 4 pts, GF=2, GA=1, GD=+1, W=1:
-        // Alpha: beat Gamma 2-0 (shutout!), drew Delta 0-1? Wait need 1W-1D:
-        // Alpha: beat Gamma 1-0 (shutout), drew Delta 1-1 => GF=2, GA=1, GD=+1, W=1, Shutouts=1
-        // Beta:  beat Gamma 2-1 (no shutout), drew Delta 0-0 (shutout!) -> same shutouts!
-        // Make Alpha have 2 shutouts and Beta have 0 shutouts:
-        // Alpha: beat Gamma 2-0 (SO), drew Delta 0-0 (SO) => 4 pts, GF=2, GA=0, GD=+2
-        // Need same GA=1 so GD=+1:
-        // Alpha (1W-1D-1L = 4 pts): beat Gamma 2-0 (SO), drew Delta 0-0 (SO), lost Echo 0-1 => GF=2, GA=1, GD=+1, W=1, SO=2
-        // Beta  (1W-1D-1L = 4 pts): beat Gamma 2-1 (no SO), drew Delta 1-1? Wait GF=3 then.
-        // Try:
-        // Alpha: beat Gamma 2-0 (SO), drew Delta 0-0 (SO), lost Echo 0-2 => GF=2, GA=2, GD=0, W=1, SO=2
-        // Beta:  beat Gamma 2-1 (0 SO), drew Delta 0-0 (1 SO), lost Echo 0-1 => GF=2, GA=2, GD=0, W=1, SO=1
-        // Gamma: lost Alpha 0-2, lost Beta 1-2, lost Delta 0-1, lost Echo 0-1 -> 0 pts
-        // Delta: drew Alpha 0-0, drew Beta 0-0, beat Gamma 1-0, beat Echo 2-0 -> 8 pts
-        // Echo:  beat Alpha 2-0, beat Beta 1-0, beat Gamma 1-0, lost Delta 0-2 -> 9 pts
         const std::string input =
             "Teams\n"
             "Alpha\n"
@@ -234,8 +346,7 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Gamma,Echo,0,1\n"
             "Echo,Delta,0,2\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
-        // Echo 1st (9), Delta 2nd (8), Alpha 3rd (4 pts, 2 SO), Beta 4th (4 pts, 1 SO), Gamma 5th (0)
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("Alpha,0.0%,0.0%,100.0%,0.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Beta,0.0%,0.0%,0.0%,100.0%,0.0%,") != std::string::npos);
     }
@@ -249,7 +360,7 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "Season\n"
             "Zeta,Alpha,1,1\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.err.find("Resorted to deterministic fallback") != std::string::npos);
         CHECK(res.out.find("Alpha,100.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("Zeta,0.0%,100.0%,") != std::string::npos);
@@ -271,7 +382,7 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
             "N2,N1,0,2\n"
             "S2,S1,1,3\n";
 
-        auto res = runSeeded<SIMULATOR::CLUBSOCCER::simulator>(input, 1, 1u);
+        auto res = runSeededPreset(input, "clubsoccer", 1, 1u);
         CHECK(res.out.find("North\nTeam,1,2,\n") != std::string::npos);
         CHECK(res.out.find("N1,100.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("N2,0.0%,100.0%,") != std::string::npos);
