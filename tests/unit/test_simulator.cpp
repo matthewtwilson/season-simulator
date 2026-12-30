@@ -449,8 +449,13 @@ TEST_CASE("Pythagorean, Normal+TD, and strength-scaled OT/SO models behave as sp
         // Strong should win ~94% of games (0.8*(1-0.2) / (0.64 + 0.04) = 0.941)
         auto lines = test_support::splitLines(res.out);
         int strongWins = -1;
+        bool inRecordTable = false;
         for (const auto& l : lines) {
-            if (l.rfind("Strong,", 0) == 0 && l.find('%') == std::string::npos) {
+            if (l.rfind("Team,", 0) == 0) {
+                inRecordTable = true;
+                continue;
+            }
+            if (inRecordTable && l.rfind("Strong,", 0) == 0) {
                 // Team,0-1,1-0, -> Strong,losses,wins,
                 auto p1 = l.find(',');
                 auto p2 = l.find(',', p1 + 1);
@@ -509,8 +514,13 @@ TEST_CASE("Pythagorean, Normal+TD, and strength-scaled OT/SO models behave as sp
         // Expected Strong wins: ~0.80 * 0.97 + 0.20 * 0.50 = ~876 / 1000 (well above symmetric 500)
         auto lines = test_support::splitLines(res.out);
         int strongTwoPts = -1;
+        bool inRecordTable = false;
         for (const auto& l : lines) {
-            if (l.rfind("Strong,", 0) == 0 && l.find('%') == std::string::npos) {
+            if (l.rfind("Team,", 0) == 0) {
+                inRecordTable = true;
+                continue;
+            }
+            if (inRecordTable && l.rfind("Strong,", 0) == 0) {
                 // Team,1,2, -> Strong,onePtCount,twoPtCount,
                 auto p1 = l.find(',');
                 auto p2 = l.find(',', p1 + 1);

@@ -75,11 +75,12 @@ TEST_CASE("season-simulator nfl preset produces exact output for completed seaso
         "Dolphins,20,22\n"
         "Jets,12,20.5\n"
         "Patriots,17,18.5\n"
+        // Jets beat Patriots on NFL Step 6 (Strength of Schedule: 0.625 vs 0.375)
         "Team,0-1-1,1-1,2-0,\n"
         "Bills,0,0,10,\n"
         "Dolphins,0,10,0,\n"
-        "Patriots,10,0,0,\n"
-        "Jets,10,0,0,\n";
+        "Jets,10,0,0,\n"
+        "Patriots,10,0,0,\n";
 
     CHECK(stripTimingLine(res.out) == expected);
 }
@@ -118,8 +119,9 @@ TEST_CASE("season-simulator nfl normal+TD model runs end-to-end with determinist
     auto r2 = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "200", "--seed", "2026"});
     REQUIRE(r1.exitCode == 0);
     REQUIRE(r2.exitCode == 0);
-    CHECK(stripTimingLine(r1.out) == stripTimingLine(r2.out));
-    CHECK(r1.out.find("AFC East\nTeam,1,2,3,4,\n") != std::string::npos);
+    const std::string normalized = stripTimingLine(r1.out);
+    CHECK(normalized == stripTimingLine(r2.out));
+    CHECK(normalized.find("AFC East\nTeam,1,2,3,4,\n") != std::string::npos);
 }
 
 TEST_CASE("season-simulator nfl preset runs sample_input.txt end-to-end with valid bucket sums", "[acceptance][nfl]") {
