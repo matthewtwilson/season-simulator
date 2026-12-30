@@ -1,15 +1,15 @@
-file(GLOB INC_FILES "*.h")
-file(GLOB SRC_FILES "src/*.cpp")
+add_library(nfl_lib STATIC
+    simulator.h
+    src/simulator.cpp
+)
+target_include_directories(nfl_lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nfl_lib PUBLIC common)
 
 set(EXECUTABLE_NAME "nfl")
 
 add_executable(${EXECUTABLE_NAME}
-    ${INC_FILES}
-    ${SRC_FILES}
+    src/main.cpp
 )
 
-# Include the project-specific include directory
 target_include_directories(${EXECUTABLE_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-
-# Link the shared libraries from lib/
-target_link_libraries(${EXECUTABLE_NAME} PRIVATE common)
+target_link_libraries(${EXECUTABLE_NAME} PRIVATE nfl_lib)

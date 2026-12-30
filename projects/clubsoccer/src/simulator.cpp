@@ -121,10 +121,10 @@ namespace SIMULATOR{
 
 		void simulator::simulateOneFutureGame(game* g)
 		{
-			std::poisson_distribution<int> home_distribution(g->getProbability()[0]);
-			std::poisson_distribution<int> away_distribution(g->getProbability()[1]);
-			int home_goals = home_distribution(gen);
-			int away_goals = away_distribution(gen);
+			const double home_mean = g->getProbability()[0];
+			const double away_mean = g->getProbability()[1];
+			int home_goals = (home_mean > 0.0) ? std::poisson_distribution<int>(home_mean)(gen) : 0;
+			int away_goals = (away_mean > 0.0) ? std::poisson_distribution<int>(away_mean)(gen) : 0;
 
 			// record the simulated goals on the teams (projected) and store match result in the game
 			std::vector<unsigned int> win = { 1,0,0 };
@@ -372,6 +372,9 @@ namespace SIMULATOR{
 		{
 			SIMULATOR::simulator::output();
 
+			const auto savedFlags = std::cout.flags();
+			const auto savedPrec = std::cout.precision();
+
 			std::cout << std::endl;
 			if (divisions.empty())
 			{
@@ -419,6 +422,9 @@ namespace SIMULATOR{
 					std::cout << std::endl;
 				}
 			}
+
+			std::cout.flags(savedFlags);
+			std::cout.precision(savedPrec);
 		}
 
 	}
