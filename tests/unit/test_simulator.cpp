@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <common/simulator.h>
+#include <common/team.h>
 #include "../test_helpers.h"
 
 #include <sstream>
@@ -389,5 +391,135 @@ TEST_CASE("ClubSoccer tiebreakers resolve ties in documented priority order", "[
         CHECK(res.out.find("South\nTeam,1,2,\n") != std::string::npos);
         CHECK(res.out.find("S1,100.0%,0.0%,") != std::string::npos);
         CHECK(res.out.find("S2,0.0%,100.0%,") != std::string::npos);
+    }
+}
+
+TEST_CASE("Team strength and Log5 win probability helpers handle all cases", "[unit][simulator][models]") {
+    std::istringstream empty("");
+    SIMULATOR::simulator sim(empty, LeagueConfig::makePreset("nfl"));
+
+    team t0("ZeroGames");
+    CHECK(sim.computeTeamStrength(&t0) == Catch::Approx(0.5));
+
+    team tManual("Manual");
+    tManual.setManualRating(0.8);
+    CHECK(sim.computeTeamStrength(&tManual) == Catch::Approx(0.8));
+
+    team tClamped("Clamped");
+    tClamped.setManualRating(1.5);
+    CHECK(sim.computeTeamStrength(&tClamped) == Catch::Approx(0.99));
+
+    team tShutout("Shutout");
+    tShutout.addGame(28, 0);
+    tShutout.addOutcome(Outcome::RegWin);
+    CHECK(sim.computeTeamStrength(&tShutout) == Catch::Approx(0.95));
+
+    team tScoreless("Scoreless");
+    tScoreless.addGame(0, 28);
+    tScoreless.addOutcome(Outcome::RegLoss);
+    CHECK(sim.computeTeamStrength(&tScoreless) == Catch::Approx(0.05));
+
+    team tStrong("Strong");
+    tStrong.addGame(300, 150);
+    tStrong.addOutcome(Outcome::RegWin);
+    CHECK(sim.computeTeamStrength(&tStrong) > 0.75);
+
+    CHECK(SIMULATOR::simulator::computeLog5WinProb(0.5, 0.5, 1.0) == Catch::Approx(0.5));
+    CHECK(SIMULATOR::simulator::computeLog5WinProb(0.75, 0.25, 1.0) == Catch::Approx(0.9));
+    CHECK(SIMULATOR::simulator::computeLog5WinProb(0.5, 0.5, 1.2) > 0.54);
+}
+
+TEST_CASE("Pythagorean, Normal+TD, and strength-scaled OT/SO models behave as specified", "[unit][simulator][models]") {
+    SECTION("Pythagorean model favors higher-rated team and respects neutral-site flag") {
+        const std::string input =
+            "Settings\n"
+            "preset=base\n"
+            "sim_model=pythagorean\n"
+            "home_advantage=1.25\n"
+            "output_position_buckets=true\n"
+            "\n"
+            "Teams\n"
+            "Strong,rating=0.80\n"
+            "Weak,rating=0.20\n"
+            "\n"
+            "Season\n"
+            "Strong,Weak,N\n";
+
+        auto res = runSeededPreset(input, "base", 500, 42u);
+        // Strong should win ~94% of games (0.8*(1-0.2) / (0.64 + 0.04) = 0.941)
+        auto lines = test_support::splitLines(res.out);
+        int strongWins = -1;
+        for (const auto& l : lines) {
+            if (l.rfind("Strong,", 0) == 0 && l.find('%') == std::string::npos) {
+                // Team,0-1,1-0, -> Strong,losses,wins,
+                auto p1 = l.find(',');
+                auto p2 = l.find(',', p1 + 1);
+                auto p3 = l.find(',', p2 + 1);
+                strongWins = std::stoi(l.substr(p2 + 1, p3 - p2 - 1));
+                break;
+            }
+        }
+        CHECK(strongWins > 430);
+    }
+
+    SECTION("Normal score model with derive_touchdowns simulates scores and breaks ties cleanly") {
+        const std::string input =
+            "Settings\n"
+            "preset=nfl\n"
+            "sim_model=normal\n"
+            "normal_stddev=7.0\n"
+            "derive_touchdowns=true\n"
+            "output_position_buckets=true\n"
+            "\n"
+            "Teams\n"
+            "Offense\n"
+            "Defense\n"
+            "\n"
+            "Season\n"
+            "Defense,Offense,10,35,1,5\n"
+            "Offense,Defense\n";
+
+        auto r1 = runSeededPreset(input, "base", 300, 2026u);
+        auto r2 = runSeededPreset(input, "base", 300, 2026u);
+        CHECK(r1.out == r2.out);
+        CHECK(r1.out.find("nan") == std::string::npos);
+        CHECK(r1.out.find("Offense,") != std::string::npos);
+    }
+
+    SECTION("Strength-scaled OT keeps continue_weight fixed while favoring stronger team") {
+        // Force 100% regulation ties via fixed_weights=0,0,1; OT has continue=0.20, strength_scaled=true.
+        // Strong (0.85) vs Weak (0.15) -> OT decision pool (80%) should go overwhelmingly to Strong,
+        // while shootout (20%, NOT strength_scaled -> 50/50) gives Weak ~10% of wins (2 pts) and ~90% 1 pt (OTL/SOL).
+        const std::string input =
+            "Settings\n"
+            "preset=nhl\n"
+            "sim_model=fixed_weights\n"
+            "fixed_weights=0,0,1\n"
+            "tie_stage.1=overtime,0.40,0.40,0.20,OT_WIN,OT_LOSS,counts_goals=true,strength_scaled=true\n"
+            "tie_stage.2=shootout,0.50,0.50,0.00,SO_WIN,SO_LOSS,counts_goals=false,strength_scaled=false\n"
+            "\n"
+            "Teams\n"
+            "Strong,rating=0.85\n"
+            "Weak,rating=0.15\n"
+            "\n"
+            "Season\n"
+            "Weak,Strong\n";
+
+        auto res = runSeededPreset(input, "base", 1000, 1337u);
+        // Expected Strong wins: ~0.80 * 0.97 + 0.20 * 0.50 = ~876 / 1000 (well above symmetric 500)
+        auto lines = test_support::splitLines(res.out);
+        int strongTwoPts = -1;
+        for (const auto& l : lines) {
+            if (l.rfind("Strong,", 0) == 0 && l.find('%') == std::string::npos) {
+                // Team,1,2, -> Strong,onePtCount,twoPtCount,
+                auto p1 = l.find(',');
+                auto p2 = l.find(',', p1 + 1);
+                auto p3 = l.find(',', p2 + 1);
+                strongTwoPts = std::stoi(l.substr(p2 + 1, p3 - p2 - 1));
+                break;
+            }
+        }
+        CHECK(strongTwoPts > 820);
+        CHECK(strongTwoPts < 940);
     }
 }

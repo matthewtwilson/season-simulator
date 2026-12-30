@@ -60,6 +60,7 @@ enum class TiebreakerRule {
     HeadToHeadNhl,
     DivisionWinPct,
     CommonGamesWinPct,
+    CommonGamesWinPctMin4,
     ConferenceWinPct,
     StrengthOfVictory,
     StrengthOfSchedule,

@@ -3,15 +3,16 @@
 #include "../division.h"
 #include "../game.h"
 #include "../team.h"
+#include "../tiebreaker.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
-#include <unordered_map>
 
 namespace SIMULATOR {
 
@@ -53,6 +54,20 @@ bool isNeutralToken(const std::string& token) {
     return v == "n" || v == "neutral";
 }
 
+bool spansMultipleDivisions(std::vector<team*>::const_iterator first,
+                            std::vector<team*>::const_iterator last) {
+    const division* firstDiv = nullptr;
+    for (auto it = first; it != last; ++it) {
+        if (!*it || !(*it)->getDivision()) continue;
+        if (!firstDiv) {
+            firstDiv = (*it)->getDivision();
+        } else if ((*it)->getDivision() != firstDiv) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 simulator::simulator(std::istream& infile)
@@ -85,6 +100,39 @@ const LeagueConfig& simulator::getConfig() const {
     return config;
 }
 
+double simulator::computeTeamStrength(const team* t) const {
+    if (!t) return 0.5;
+    if (t->getManualRating().has_value()) {
+        return std::clamp(*t->getManualRating(), 0.01, 0.99);
+    }
+    if (t->getGamesPlayed() == 0) {
+        return 0.5;
+    }
+
+    const double pf = static_cast<double>(t->getPointsFor());
+    const double pa = static_cast<double>(t->getPointsAgainst());
+    if (pf <= 0.0 && pa <= 0.0) return 0.5;
+    if (pa <= 0.0) return 0.95;
+    if (pf <= 0.0) return 0.05;
+
+    const double expVal = config.pythagoreanExponent;
+    const double pfPow = std::pow(pf, expVal);
+    const double paPow = std::pow(pa, expVal);
+    const double denom = pfPow + paPow;
+    if (denom <= 0.0) return 0.5;
+    return std::clamp(pfPow / denom, 0.01, 0.99);
+}
+
+double simulator::computeLog5WinProb(double pHome, double pAway, double oddsBias) {
+    const double h = std::clamp(pHome, 0.001, 0.999);
+    const double a = std::clamp(pAway, 0.001, 0.999);
+    const double bias = (oddsBias > 0.0) ? oddsBias : 1.0;
+    const double num = bias * h * (1.0 - a);
+    const double den = num + a * (1.0 - h);
+    if (den <= 0.0) return 0.5;
+    return std::clamp(num / den, 0.001, 0.999);
+}
+
 void simulator::processAndRun(unsigned long long runs) {
     processFile();
     runSimulation(runs);
@@ -109,15 +157,6 @@ conference* simulator::createConference(const std::string& inName) {
     auto ptr = std::make_unique<conference>(inName);
     conference* raw = ptr.get();
     conferences.push_back(std::move(ptr));
-    return raw;
-}
-
-game* simulator::createGame(team* home, team* away, unsigned int home_points, unsigned int away_points, bool preseason) {
-    auto ptr = std::make_unique<game>(home, away, home_points, away_points, preseason);
-    game* raw = ptr.get();
-    if (preseason) {
-        // Preseason games handled separately when enabled
-    }
     return raw;
 }
 
@@ -447,11 +486,13 @@ void simulator::processRegularSeasonGame(const std::string& line) {
         homeTeam->addOutcome(homeOut);
         awayTeam->addOutcome(awayOut);
 
+        allRegularGames.push_back(g.get());
         playedGames.push_back(std::move(g));
     } else {
         auto g = std::make_unique<game>(homeTeam, awayTeam, 0, 0, false);
         g->setPlayed(false);
         g->setNeutralSite(neutral);
+        allRegularGames.push_back(g.get());
         futureGames.push_back(std::move(g));
     }
 }
@@ -463,16 +504,16 @@ void simulator::processPostseasonGame(const std::string& line) {
 }
 
 void simulator::precalculateProbability(game* g) {
+    const double leaguePpg = playedGames.empty()
+        ? 0.0
+        : static_cast<double>(points) / static_cast<double>(playedGames.size());
+
     switch (config.simModel) {
     case SimModel::FixedWeights: {
         g->setProbability(config.fixedWeights);
         break;
     }
     case SimModel::Poisson: {
-        const double leaguePpg = playedGames.empty()
-            ? 0.0
-            : static_cast<double>(points) / static_cast<double>(playedGames.size());
-
         double homeExp = 1.0;
         double awayExp = 1.0;
         if (leaguePpg > 0.0) {
@@ -487,6 +528,9 @@ void simulator::precalculateProbability(game* g) {
 
             homeExp = (homePpg * awayDefPpg) / (leaguePpg / 2.0);
             awayExp = (awayPpg * homeDefPpg) / (leaguePpg / 2.0);
+        } else {
+            homeExp = 2.0 * computeTeamStrength(g->getHome());
+            awayExp = 2.0 * computeTeamStrength(g->getAway());
         }
 
         if (!g->isNeutralSite() && config.homeAdvantage != 1.0) {
@@ -497,20 +541,109 @@ void simulator::precalculateProbability(game* g) {
         g->setProbability({homeExp, awayExp});
         break;
     }
-    case SimModel::Pythagorean:
-    case SimModel::Normal:
-        // Full Pythagorean and Normal models are implemented in Milestone 3;
-        // default to balanced weights if invoked before then.
-        g->setProbability(config.fixedWeights);
+    case SimModel::Pythagorean: {
+        const double pHomeStr = computeTeamStrength(g->getHome());
+        const double pAwayStr = computeTeamStrength(g->getAway());
+        const double oddsBias = g->isNeutralSite() ? 1.0 : config.homeAdvantage;
+        const double pHomeWin = computeLog5WinProb(pHomeStr, pAwayStr, oddsBias);
+
+        double tieProb = 0.0;
+        if (config.fixedWeights.size() == 3) {
+            const double sum = config.fixedWeights[0] + config.fixedWeights[1] + config.fixedWeights[2];
+            if (sum > 0.0) {
+                tieProb = std::clamp(config.fixedWeights[2] / sum, 0.0, 1.0);
+            }
+        }
+
+        const double decisivePool = 1.0 - tieProb;
+        if (tieProb > 0.0) {
+            g->setProbability({decisivePool * pHomeWin, decisivePool * (1.0 - pHomeWin), tieProb});
+        } else {
+            g->setProbability({pHomeWin, 1.0 - pHomeWin});
+        }
         break;
+    }
+    case SimModel::Normal: {
+        const double defaultTeamMean = (leaguePpg > 0.0) ? (leaguePpg / 2.0) : 21.0;
+        double homeMean = defaultTeamMean;
+        double awayMean = defaultTeamMean;
+
+        if (leaguePpg > 0.0) {
+            const auto* home = g->getHome();
+            const auto* away = g->getAway();
+            const double homeOff = (home->getGamesPlayed() > 0)
+                ? static_cast<double>(home->getPointsFor()) / static_cast<double>(home->getGamesPlayed())
+                : defaultTeamMean * (2.0 * computeTeamStrength(home));
+            const double awayOff = (away->getGamesPlayed() > 0)
+                ? static_cast<double>(away->getPointsFor()) / static_cast<double>(away->getGamesPlayed())
+                : defaultTeamMean * (2.0 * computeTeamStrength(away));
+            const double homeDef = (home->getGamesPlayed() > 0)
+                ? static_cast<double>(home->getPointsAgainst()) / static_cast<double>(home->getGamesPlayed())
+                : defaultTeamMean * (2.0 * (1.0 - computeTeamStrength(home)));
+            const double awayDef = (away->getGamesPlayed() > 0)
+                ? static_cast<double>(away->getPointsAgainst()) / static_cast<double>(away->getGamesPlayed())
+                : defaultTeamMean * (2.0 * (1.0 - computeTeamStrength(away)));
+
+            homeMean = (homeOff * awayDef) / defaultTeamMean;
+            awayMean = (awayOff * homeDef) / defaultTeamMean;
+        } else {
+            homeMean = defaultTeamMean * (2.0 * computeTeamStrength(g->getHome()));
+            awayMean = defaultTeamMean * (2.0 * computeTeamStrength(g->getAway()));
+        }
+
+        if (!g->isNeutralSite() && config.homeAdvantage != 1.0) {
+            homeMean *= config.homeAdvantage;
+            awayMean /= config.homeAdvantage;
+        }
+
+        g->setProbability({homeMean, awayMean});
+        break;
+    }
     }
 }
 
-void simulator::resolveTiedGame(game* g, unsigned int homeGoals, unsigned int awayGoals, bool trackGoals) {
+void simulator::resolveTiedGame(game* g,
+                                unsigned int homeGoals,
+                                unsigned int awayGoals,
+                                bool trackGoals,
+                                bool trackTouchdowns) {
+    auto recordStats = [&](unsigned int hp, unsigned int ap, FinishType finish, Outcome hOut, Outcome aOut) {
+        if (trackGoals) {
+            g->getHome()->addProjectedGoals(hp, ap);
+            g->getAway()->addProjectedGoals(ap, hp);
+        }
+        g->getHome()->addProjectedOutcome(hOut);
+        g->getAway()->addProjectedOutcome(aOut);
+        g->setSimulatedOutcome(hp, ap, finish, hOut, aOut);
+        if (trackTouchdowns) {
+            const unsigned int hTd = hp / 7u;
+            const unsigned int aTd = ap / 7u;
+            g->getHome()->addProjectedTouchdowns(hTd, aTd);
+            g->getAway()->addProjectedTouchdowns(aTd, hTd);
+            g->setSimulatedTouchdowns(hTd, aTd);
+        }
+    };
+
     for (const auto& stage : config.tieStages) {
-        std::array<double, 3> weights = {stage.homeWinWeight, stage.awayWinWeight, stage.continueWeight};
+        double wHome = stage.homeWinWeight;
+        double wAway = stage.awayWinWeight;
+        const double wContinue = stage.continueWeight;
+
+        if (stage.strengthScaled) {
+            const double decisionPool = wHome + wAway;
+            const double pHomeStr = computeTeamStrength(g->getHome());
+            const double pAwayStr = computeTeamStrength(g->getAway());
+            const double stageBias = (!g->isNeutralSite() && wHome > 0.0 && wAway > 0.0)
+                ? (wHome / wAway)
+                : 1.0;
+            const double pHomeWin = computeLog5WinProb(pHomeStr, pAwayStr, stageBias);
+            wHome = decisionPool * pHomeWin;
+            wAway = decisionPool * (1.0 - pHomeWin);
+        }
+
+        std::array<double, 3> weights = {wHome, wAway, wContinue};
         std::discrete_distribution<> dist(weights.begin(), weights.end());
-        int pick = dist(gen);
+        const int pick = dist(gen);
 
         if (pick == 0) {
             if (trackGoals && stage.countsTowardGoals) {
@@ -519,13 +652,7 @@ void simulator::resolveTiedGame(game* g, unsigned int homeGoals, unsigned int aw
             const FinishType finish = (stage.winnerOutcome == Outcome::SoWin)
                 ? FinishType::Shootout
                 : FinishType::Overtime;
-            if (trackGoals) {
-                g->getHome()->addProjectedGoals(homeGoals, awayGoals);
-                g->getAway()->addProjectedGoals(awayGoals, homeGoals);
-            }
-            g->getHome()->addProjectedOutcome(stage.winnerOutcome);
-            g->getAway()->addProjectedOutcome(stage.loserOutcome);
-            g->setSimulatedOutcome(homeGoals, awayGoals, finish, stage.winnerOutcome, stage.loserOutcome);
+            recordStats(homeGoals, awayGoals, finish, stage.winnerOutcome, stage.loserOutcome);
             return;
         }
         if (pick == 1) {
@@ -535,26 +662,14 @@ void simulator::resolveTiedGame(game* g, unsigned int homeGoals, unsigned int aw
             const FinishType finish = (stage.winnerOutcome == Outcome::SoWin)
                 ? FinishType::Shootout
                 : FinishType::Overtime;
-            if (trackGoals) {
-                g->getHome()->addProjectedGoals(homeGoals, awayGoals);
-                g->getAway()->addProjectedGoals(awayGoals, homeGoals);
-            }
-            g->getHome()->addProjectedOutcome(stage.loserOutcome);
-            g->getAway()->addProjectedOutcome(stage.winnerOutcome);
-            g->setSimulatedOutcome(homeGoals, awayGoals, finish, stage.loserOutcome, stage.winnerOutcome);
+            recordStats(homeGoals, awayGoals, finish, stage.loserOutcome, stage.winnerOutcome);
             return;
         }
         // pick == 2: continue to next tie-resolution stage
     }
 
     // No stage decided a winner (e.g., soccer draws or final stage continue weight)
-    if (trackGoals) {
-        g->getHome()->addProjectedGoals(homeGoals, awayGoals);
-        g->getAway()->addProjectedGoals(awayGoals, homeGoals);
-    }
-    g->getHome()->addProjectedOutcome(Outcome::Tie);
-    g->getAway()->addProjectedOutcome(Outcome::Tie);
-    g->setSimulatedOutcome(homeGoals, awayGoals, FinishType::Regulation, Outcome::Tie, Outcome::Tie);
+    recordStats(homeGoals, awayGoals, FinishType::Regulation, Outcome::Tie, Outcome::Tie);
 }
 
 void simulator::simulateOneFutureGame(game* g) {
@@ -583,12 +698,56 @@ void simulator::simulateOneFutureGame(game* g) {
             g->getAway()->addProjectedOutcome(Outcome::RegWin);
             g->setSimulatedOutcome(homeGoals, awayGoals, FinishType::Regulation, Outcome::RegLoss, Outcome::RegWin);
         } else {
-            resolveTiedGame(g, homeGoals, awayGoals, true);
+            resolveTiedGame(g, homeGoals, awayGoals, true, false);
         }
         return;
     }
 
-    // FixedWeights (and fallback before Milestone 3 adds Pythagorean/Normal)
+    if (config.simModel == SimModel::Normal) {
+        const auto& probs = g->getProbability();
+        const double homeMean = (probs.size() >= 1) ? probs[0] : 21.0;
+        const double awayMean = (probs.size() >= 2) ? probs[1] : 21.0;
+
+        std::normal_distribution<double> homeDist(homeMean, config.normalStdDev);
+        std::normal_distribution<double> awayDist(awayMean, config.normalStdDev);
+
+        const unsigned int homePts = static_cast<unsigned int>(std::max(0.0, std::round(homeDist(gen))));
+        const unsigned int awayPts = static_cast<unsigned int>(std::max(0.0, std::round(awayDist(gen))));
+        const bool trackTd = config.deriveTouchdownsFromPoints;
+
+        if (homePts > awayPts) {
+            g->getHome()->addProjectedGoals(homePts, awayPts);
+            g->getAway()->addProjectedGoals(awayPts, homePts);
+            g->getHome()->addProjectedOutcome(Outcome::RegWin);
+            g->getAway()->addProjectedOutcome(Outcome::RegLoss);
+            g->setSimulatedOutcome(homePts, awayPts, FinishType::Regulation, Outcome::RegWin, Outcome::RegLoss);
+            if (trackTd) {
+                const unsigned int hTd = homePts / 7u;
+                const unsigned int aTd = awayPts / 7u;
+                g->getHome()->addProjectedTouchdowns(hTd, aTd);
+                g->getAway()->addProjectedTouchdowns(aTd, hTd);
+                g->setSimulatedTouchdowns(hTd, aTd);
+            }
+        } else if (awayPts > homePts) {
+            g->getHome()->addProjectedGoals(homePts, awayPts);
+            g->getAway()->addProjectedGoals(awayPts, homePts);
+            g->getHome()->addProjectedOutcome(Outcome::RegLoss);
+            g->getAway()->addProjectedOutcome(Outcome::RegWin);
+            g->setSimulatedOutcome(homePts, awayPts, FinishType::Regulation, Outcome::RegLoss, Outcome::RegWin);
+            if (trackTd) {
+                const unsigned int hTd = homePts / 7u;
+                const unsigned int aTd = awayPts / 7u;
+                g->getHome()->addProjectedTouchdowns(hTd, aTd);
+                g->getAway()->addProjectedTouchdowns(aTd, hTd);
+                g->setSimulatedTouchdowns(hTd, aTd);
+            }
+        } else {
+            resolveTiedGame(g, homePts, awayPts, true, trackTd);
+        }
+        return;
+    }
+
+    // FixedWeights and Pythagorean win-probability models
     const auto& weights = g->getProbability();
     std::discrete_distribution<> d(weights.begin(), weights.end());
     const int result = d(gen);
@@ -604,7 +763,7 @@ void simulator::simulateOneFutureGame(game* g) {
         g->setSimulatedOutcome(0, 1, FinishType::Regulation, Outcome::RegLoss, Outcome::RegWin);
         break;
     case 2:
-        resolveTiedGame(g, 0, 0, false);
+        resolveTiedGame(g, 0, 0, false, false);
         break;
     default:
         std::cerr << "simulateOneFutureGame() failure" << std::endl;
@@ -665,160 +824,11 @@ void simulator::simulateFutureGames(unsigned long long runs) {
     }
 }
 
-int simulator::headToHeadPointsBetween(const team* a, const team* b) const {
-    int pts = 0;
-    auto accumulate = [&](const std::vector<std::unique_ptr<game>>& pool) {
-        for (const auto& g : pool) {
-            if (g->getHome() == a && g->getAway() == b) {
-                pts += static_cast<int>(config.outcomePoints[static_cast<std::size_t>(g->getEffectiveHomeOutcome())]);
-            } else if (g->getAway() == a && g->getHome() == b) {
-                pts += static_cast<int>(config.outcomePoints[static_cast<std::size_t>(g->getEffectiveAwayOutcome())]);
-            }
-        }
-    };
-    accumulate(playedGames);
-    accumulate(futureGames);
-    return pts;
-}
-
-int simulator::headToHeadMiniTablePoints(const team* target,
-                                         std::vector<team*>::iterator first,
-                                         std::vector<team*>::iterator last) const {
-    int pts = 0;
-    for (auto it = first; it != last; ++it) {
-        if (*it != target) {
-            pts += headToHeadPointsBetween(target, *it);
-        }
-    }
-    return pts;
-}
-
-void simulator::breakTie(std::vector<team*>::iterator first, std::vector<team*>::iterator last) {
-    const std::size_t sz = static_cast<std::size_t>(std::distance(first, last));
-    if (sz <= 1) return;
-
-    // Pre-generate deterministic-for-this-call random keys if CoinFlip fallback is enabled
-    std::unordered_map<const team*, std::uint32_t> coinKeys;
-    if (config.finalFallback == FinalFallback::CoinFlip) {
-        for (auto it = first; it != last; ++it) {
-            coinKeys[*it] = gen();
-        }
-    }
-
-    // Handle 2-team H2H first if H2H is the first rule and twoTeamOnlyH2h is set
-    // (preserves exact ClubSoccer behavior where 2-team H2H breaks immediately and 3+ teams skip H2H)
-    std::size_t startRuleIdx = 0;
-    if (!config.tiebreakers.empty() && config.tiebreakers[0] == TiebreakerRule::HeadToHead && config.twoTeamOnlyH2h) {
-        startRuleIdx = 1;
-        if (sz == 2) {
-            team* a = *first;
-            team* b = *(first + 1);
-            const int aPts = headToHeadPointsBetween(a, b);
-            const int bPts = headToHeadPointsBetween(b, a);
-            if (aPts != bPts) {
-                if (bPts > aPts) std::iter_swap(first, first + 1);
-                return;
-            }
-        }
-    }
-
-    auto compare = [&, this](team* A, team* B) -> bool {
-        for (std::size_t idx = startRuleIdx; idx < config.tiebreakers.size(); ++idx) {
-            const auto rule = config.tiebreakers[idx];
-            switch (rule) {
-            case TiebreakerRule::HeadToHead:
-            case TiebreakerRule::HeadToHeadNhl: {
-                if (config.twoTeamOnlyH2h && sz != 2) break;
-                const int aPts = headToHeadMiniTablePoints(A, first, last);
-                const int bPts = headToHeadMiniTablePoints(B, first, last);
-                if (aPts != bPts) return aPts > bPts;
-                break;
-            }
-            case TiebreakerRule::PointsPct: {
-                const double aPct = getTeamPointsPct(A);
-                const double bPct = getTeamPointsPct(B);
-                if (std::abs(aPct - bPct) > 1e-12) return aPct > bPct;
-                break;
-            }
-            case TiebreakerRule::RegulationWins: {
-                const unsigned int aRw = A->getTotalOutcomeCount(Outcome::RegWin);
-                const unsigned int bRw = B->getTotalOutcomeCount(Outcome::RegWin);
-                if (aRw != bRw) return aRw > bRw;
-                break;
-            }
-            case TiebreakerRule::RegulationAndOtWins: {
-                const unsigned int aRow = A->getTotalOutcomeCount(Outcome::RegWin) + A->getTotalOutcomeCount(Outcome::OtWin);
-                const unsigned int bRow = B->getTotalOutcomeCount(Outcome::RegWin) + B->getTotalOutcomeCount(Outcome::OtWin);
-                if (aRow != bRow) return aRow > bRow;
-                break;
-            }
-            case TiebreakerRule::TotalWins: {
-                const unsigned int aW = A->getTotalOutcomeCount(Outcome::RegWin) +
-                                        A->getTotalOutcomeCount(Outcome::OtWin) +
-                                        A->getTotalOutcomeCount(Outcome::SoWin);
-                const unsigned int bW = B->getTotalOutcomeCount(Outcome::RegWin) +
-                                        B->getTotalOutcomeCount(Outcome::OtWin) +
-                                        B->getTotalOutcomeCount(Outcome::SoWin);
-                if (aW != bW) return aW > bW;
-                break;
-            }
-            case TiebreakerRule::GoalDiff:
-            case TiebreakerRule::NetPoints: {
-                const int aGd = static_cast<int>(A->getPointsFor() + A->getProjectedPointsFor()) -
-                                static_cast<int>(A->getPointsAgainst() + A->getProjectedPointsAgainst());
-                const int bGd = static_cast<int>(B->getPointsFor() + B->getProjectedPointsFor()) -
-                                static_cast<int>(B->getPointsAgainst() + B->getProjectedPointsAgainst());
-                if (aGd != bGd) return aGd > bGd;
-                break;
-            }
-            case TiebreakerRule::GoalsFor: {
-                const unsigned int aGf = A->getPointsFor() + A->getProjectedPointsFor();
-                const unsigned int bGf = B->getPointsFor() + B->getProjectedPointsFor();
-                if (aGf != bGf) return aGf > bGf;
-                break;
-            }
-            case TiebreakerRule::NetTouchdowns: {
-                const int aTd = static_cast<int>(A->getTouchdownsFor() + A->getProjectedTouchdownsFor()) -
-                                static_cast<int>(A->getTouchdownsAgainst() + A->getProjectedTouchdownsAgainst());
-                const int bTd = static_cast<int>(B->getTouchdownsFor() + B->getProjectedTouchdownsFor()) -
-                                static_cast<int>(B->getTouchdownsAgainst() + B->getProjectedTouchdownsAgainst());
-                if (aTd != bTd) return aTd > bTd;
-                break;
-            }
-            case TiebreakerRule::Shutouts: {
-                const unsigned int aSo = A->getRealShutouts() + A->getProjectedShutouts();
-                const unsigned int bSo = B->getRealShutouts() + B->getProjectedShutouts();
-                if (aSo != bSo) return aSo > bSo;
-                break;
-            }
-            case TiebreakerRule::GdPlusShutouts: {
-                const int aGd = static_cast<int>(A->getPointsFor() + A->getProjectedPointsFor()) -
-                                static_cast<int>(A->getPointsAgainst() + A->getProjectedPointsAgainst());
-                const int bGd = static_cast<int>(B->getPointsFor() + B->getProjectedPointsFor()) -
-                                static_cast<int>(B->getPointsAgainst() + B->getProjectedPointsAgainst());
-                const int aVal = aGd + static_cast<int>(A->getRealShutouts() + A->getProjectedShutouts());
-                const int bVal = bGd + static_cast<int>(B->getRealShutouts() + B->getProjectedShutouts());
-                if (aVal != bVal) return aVal > bVal;
-                break;
-            }
-            default:
-                // Remaining NFL-specific tiebreakers are added in Milestone 3.
-                break;
-            }
-        }
-
-        if (config.finalFallback == FinalFallback::CoinFlip) {
-            if (coinKeys[A] != coinKeys[B]) return coinKeys[A] > coinKeys[B];
-            return A->getName() < B->getName();
-        }
-
-        if (A != B) {
-            std::cerr << "Resorted to deterministic fallback between " << A->getName() << " and " << B->getName() << std::endl;
-        }
-        return A->getName() < B->getName();
-    };
-
-    std::stable_sort(first, last, compare);
+void simulator::breakTie(std::vector<team*>::iterator first,
+                         std::vector<team*>::iterator last,
+                         bool isWildcard) {
+    TiebreakerContext ctx{config, teams, allRegularGames, gen};
+    breakTies(first, last, ctx, isWildcard);
 }
 
 void simulator::sortTeams() {
@@ -838,8 +848,11 @@ void simulator::sortTeams() {
             std::size_t j = i + 1;
             while (j < n && samePrimaryKey(teams[j], teams[i])) ++j;
             if (j - i > 1) {
-                breakTie(teams.begin() + static_cast<std::ptrdiff_t>(i),
-                         teams.begin() + static_cast<std::ptrdiff_t>(j));
+                auto first = teams.begin() + static_cast<std::ptrdiff_t>(i);
+                auto last = teams.begin() + static_cast<std::ptrdiff_t>(j);
+                const bool wildcard = (config.multiTeamMode == MultiTeamTieMode::NflEliminateAndRestart) &&
+                                      spansMultipleDivisions(first, last);
+                breakTie(first, last, wildcard);
             }
             i = j;
         }
@@ -864,7 +877,8 @@ void simulator::sortTeams() {
                     while (dj < dn && samePrimaryKey(divTeams[dj], divTeams[di])) ++dj;
                     if (dj - di > 1) {
                         breakTie(divTeams.begin() + static_cast<std::ptrdiff_t>(di),
-                                 divTeams.begin() + static_cast<std::ptrdiff_t>(dj));
+                                 divTeams.begin() + static_cast<std::ptrdiff_t>(dj),
+                                 false);
                     }
                     di = dj;
                 }

@@ -16,6 +16,8 @@ game::game()
     , away_outcome(Outcome::Tie)
     , sim_home_points(0)
     , sim_away_points(0)
+    , sim_home_touchdowns(0)
+    , sim_away_touchdowns(0)
     , sim_finish_type(FinishType::Regulation)
     , sim_home_outcome(Outcome::Tie)
     , sim_away_outcome(Outcome::Tie)
@@ -38,6 +40,8 @@ game::game(team* inhome, team* inaway, unsigned int inhome_points, unsigned int 
     , away_outcome(Outcome::Tie)
     , sim_home_points(0)
     , sim_away_points(0)
+    , sim_home_touchdowns(0)
+    , sim_away_touchdowns(0)
     , sim_finish_type(FinishType::Regulation)
     , sim_home_outcome(Outcome::Tie)
     , sim_away_outcome(Outcome::Tie)
@@ -102,6 +106,8 @@ Outcome game::getAwayOutcome() const { return away_outcome; }
 void game::setSimulatedOutcome(unsigned int hp, unsigned int ap, FinishType finish, Outcome homeOut, Outcome awayOut) {
     sim_home_points = hp;
     sim_away_points = ap;
+    sim_home_touchdowns = 0;
+    sim_away_touchdowns = 0;
     sim_finish_type = finish;
     sim_home_outcome = homeOut;
     sim_away_outcome = awayOut;
@@ -114,8 +120,15 @@ void game::setSimulatedOutcome(unsigned int hp, unsigned int ap, FinishType fini
     }
 }
 
+void game::setSimulatedTouchdowns(unsigned int homeTd, unsigned int awayTd) {
+    sim_home_touchdowns = homeTd;
+    sim_away_touchdowns = awayTd;
+}
+
 unsigned int game::getEffectiveHomePoints() const { return played ? home_points : sim_home_points; }
 unsigned int game::getEffectiveAwayPoints() const { return played ? away_points : sim_away_points; }
+unsigned int game::getEffectiveHomeTouchdowns() const { return played ? home_touchdowns : sim_home_touchdowns; }
+unsigned int game::getEffectiveAwayTouchdowns() const { return played ? away_touchdowns : sim_away_touchdowns; }
 Outcome game::getEffectiveHomeOutcome() const { return played ? home_outcome : sim_home_outcome; }
 Outcome game::getEffectiveAwayOutcome() const { return played ? away_outcome : sim_away_outcome; }
 FinishType game::getEffectiveFinishType() const { return played ? finish_type : sim_finish_type; }

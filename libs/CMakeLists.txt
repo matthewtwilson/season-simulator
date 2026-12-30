@@ -6,6 +6,7 @@ add_library(common STATIC
     common/game.h
     common/simulator.h
     common/team.h
+    common/tiebreaker.h
     common/src/cli.cpp
     common/src/conference.cpp
     common/src/config.cpp
@@ -13,6 +14,7 @@ add_library(common STATIC
     common/src/game.cpp
     common/src/simulator.cpp
     common/src/team.cpp
+    common/src/tiebreaker.cpp
 )
 
 # Make sure these libraries are available to dependents

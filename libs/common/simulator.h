@@ -29,11 +29,13 @@ public:
     void seed(unsigned int s);
     const LeagueConfig& getConfig() const;
 
+    double computeTeamStrength(const team* t) const;
+    static double computeLog5WinProb(double pHome, double pAway, double oddsBias = 1.0);
+
 protected:
     team* createTeam(const std::string& inName);
     division* createDivision(const std::string& inName);
     conference* createConference(const std::string& inName);
-    game* createGame(team* home, team* away, unsigned int home_points, unsigned int away_points, bool preseason);
 
     void initializeRecordLabels(unsigned int seasonLength);
     unsigned int calculateRecordBucketFromResults(const std::vector<unsigned int>& real,
@@ -43,9 +45,15 @@ protected:
     void processRegularSeasonGame(const std::string& line);
     void precalculateProbability(game* g);
     void simulateOneFutureGame(game* g);
-    void resolveTiedGame(game* g, unsigned int homeGoals, unsigned int awayGoals, bool trackGoals);
+    void resolveTiedGame(game* g,
+                         unsigned int homeGoals,
+                         unsigned int awayGoals,
+                         bool trackGoals,
+                         bool trackTouchdowns = false);
     void sortTeams();
-    void breakTie(std::vector<team*>::iterator first, std::vector<team*>::iterator last);
+    void breakTie(std::vector<team*>::iterator first,
+                  std::vector<team*>::iterator last,
+                  bool isWildcard = false);
     void simulateFutureGames(unsigned long long runs);
     void output();
 
@@ -59,6 +67,7 @@ protected:
     std::vector<std::unique_ptr<division>> divisions;
     std::vector<std::unique_ptr<game>> playedGames;
     std::vector<std::unique_ptr<game>> futureGames;
+    std::vector<const game*> allRegularGames;
 
     std::vector<std::pair<bool, std::string>> recordLabels;
     unsigned int points;
@@ -77,10 +86,6 @@ private:
     void processPreseasonGame(const std::string& line);
     void processPostseasonGame(const std::string& line);
 
-    int headToHeadPointsBetween(const team* a, const team* b) const;
-    int headToHeadMiniTablePoints(const team* target,
-                                  std::vector<team*>::iterator first,
-                                  std::vector<team*>::iterator last) const;
     unsigned int getTeamTotalPoints(const team* t) const;
     double getTeamPointsPct(const team* t) const;
 

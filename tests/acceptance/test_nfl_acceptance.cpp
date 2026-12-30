@@ -78,10 +78,48 @@ TEST_CASE("season-simulator nfl preset produces exact output for completed seaso
         "Team,0-1-1,1-1,2-0,\n"
         "Bills,0,0,10,\n"
         "Dolphins,0,10,0,\n"
-        "Jets,10,0,0,\n"
-        "Patriots,10,0,0,\n";
+        "Patriots,10,0,0,\n"
+        "Jets,10,0,0,\n";
 
     CHECK(stripTimingLine(res.out) == expected);
+}
+
+TEST_CASE("season-simulator nfl normal+TD model runs end-to-end with deterministic seeding", "[acceptance][nfl]") {
+    const std::string input =
+        "Settings\n"
+        "preset=nfl\n"
+        "sim_model=normal\n"
+        "normal_stddev=10.5\n"
+        "derive_touchdowns=true\n"
+        "output_position_buckets=true\n"
+        "\n"
+        "Conferences\n"
+        "AFC\n"
+        "\n"
+        "Divisions\n"
+        "AFC,AFC East\n"
+        "\n"
+        "Teams\n"
+        "AFC East,Bills\n"
+        "AFC East,Dolphins\n"
+        "AFC East,Jets\n"
+        "AFC East,Patriots\n"
+        "\n"
+        "Season\n"
+        "Dolphins,Bills,17,28,2,4\n"
+        "Patriots,Jets,14,20,2,2\n"
+        "Bills,Dolphins\n"
+        "Jets,Patriots\n"
+        "Bills,Jets\n"
+        "Dolphins,Patriots\n";
+
+    TempFile tf(input, "nfl_normal_");
+    auto r1 = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "200", "--seed", "2026"});
+    auto r2 = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "200", "--seed", "2026"});
+    REQUIRE(r1.exitCode == 0);
+    REQUIRE(r2.exitCode == 0);
+    CHECK(stripTimingLine(r1.out) == stripTimingLine(r2.out));
+    CHECK(r1.out.find("AFC East\nTeam,1,2,3,4,\n") != std::string::npos);
 }
 
 TEST_CASE("season-simulator nfl preset runs sample_input.txt end-to-end with valid bucket sums", "[acceptance][nfl]") {

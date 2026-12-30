@@ -21,6 +21,7 @@ add_executable(unit_tests
     unit/test_game.cpp
     unit/test_simulator.cpp
     unit/test_team.cpp
+    unit/test_tiebreaker.cpp
 )
 target_link_libraries(unit_tests PRIVATE
     common

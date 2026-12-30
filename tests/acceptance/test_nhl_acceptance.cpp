@@ -135,3 +135,36 @@ TEST_CASE("season-simulator --config overrides inline Settings and --output writ
     CHECK(fileOutput.find("Leafs,5,0,") != std::string::npos);
     CHECK(fileOutput.find("100.0%") == std::string::npos);
 }
+
+TEST_CASE("season-simulator applies NHL odd-game home-drop H2H end-to-end", "[acceptance][nhl]") {
+    const std::string tiedSchedule =
+        "Settings\n"
+        "preset=nhl\n"
+        "tiebreakers=head_to_head_nhl\n"
+        "final_fallback=alphabetical\n"
+        "\n"
+        "Teams\n"
+        "Bruins\n"
+        "Leafs\n"
+        "Rangers\n"
+        "\n"
+        "Season\n"
+        "Leafs,Bruins,1,3\n"       // Bruins +2 (2) [EXCLUDED odd game]
+        "Leafs,Bruins,3,2\n"       // Leafs +2 (2)
+        "Bruins,Leafs,2,1,OT\n"    // Bruins +2 (4), Leafs +1 (3)
+        "Rangers,Bruins,3,1\n"     // Rangers +2 (2), Bruins +0 (4)
+        "Rangers,Leafs,2,1,OT\n";  // Rangers +2 (4), Leafs +1 (4)
+
+    TempFile tf(tiedSchedule, "nhl_odd_h2h_");
+    auto res = runProcess(SEASON_SIMULATOR_EXE_PATH, {tf.string(), "5", "--seed", "1"});
+    REQUIRE(res.exitCode == 0);
+
+    // Among {Bruins, Leafs, Rangers} all at 4 pts:
+    // Bruins vs Leafs (drop Game 1): Leafs 3 pts (2 GP), Bruins 2 pts (2 GP)
+    // Rangers vs Bruins (1 game, Bruins hosted -> odd game dropped! 0 GP)
+    // Rangers vs Leafs (1 game, Leafs hosted -> odd game dropped! 0 GP)
+    // So Leafs lead H2H with 3/4 = 0.75 vs Bruins 2/4 = 0.50 vs Rangers 0.0 -> Leafs finish 1st!
+    CHECK(res.out.find("Leafs,100.0%,0.0%,0.0%,") != std::string::npos);
+    CHECK(res.out.find("Bruins,0.0%,100.0%,0.0%,") != std::string::npos);
+    CHECK(res.out.find("Rangers,0.0%,0.0%,100.0%,") != std::string::npos);
+}

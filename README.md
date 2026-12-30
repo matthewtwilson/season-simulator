@@ -9,10 +9,16 @@ A config-driven Monte Carlo sports season simulator written in C++17. A single u
 - **Unified Config-Driven Engine**: Control standings points, record-bucket labels, game simulation models, overtime/shootout resolution stages, tiebreakers, and output tables without subclassing.
 - **Built-in League Presets**: `base`, `clubsoccer` (`soccer`), `nhl` (`hockey`), and `nfl`.
 - **Flexible Game Simulation**:
-  - Discrete fixed outcome weights (`fixed_weights`) for simple win/loss or win/loss/tie models.
-  - Poisson goal simulation (`poisson`) from team offense/defense vs. league scoring rate, with configurable home advantage and zero-games-played/zero-goal safety guards.
-  - **Staged Overtime & Shootout Resolution**: Ordered tie-resolution stages when regulation ends tied (e.g., NHL 5-minute OT with `40% / 40% / 20%` home/away/shootout weights, followed by a `50% / 50%` shootout), supporting asymmetric home/away splits and per-stage `counts_goals` flags (OT goals count toward GF/GA; shootout winners do not).
-- **Composable Tiebreakers**: Configurable ordered tiebreaker rules (`head_to_head`, `points_pct`, `regulation_wins`, `regulation_and_ot_wins`, `total_wins`, `goal_diff`, `goals_for`, `net_points`, `net_touchdowns`, `shutouts`, `gd_plus_shutouts`) with configurable final fallback (`coin_flip` or `alphabetical`).
+  - **Fixed Weights (`fixed_weights`)**: Discrete outcome probabilities for win/loss or win/loss/tie models.
+  - **Poisson (`poisson`)**: Expected goals from team offense/defense vs. league scoring rate, with configurable home advantage and zero-games/zero-goal safety guards.
+  - **Pythagorean / Log5 (`pythagorean`)**: Team-strength win probability computed from points for/against (configurable exponent) or manual `rating=<val>` overrides, combined via Log5 + home advantage.
+  - **Normal Score + Touchdowns (`normal`)**: Gaussian score draws (offense/defense mean + configurable `normal_stddev`, clamped `>= 0`) with optional NFL touchdowns derived as `floor(points / 7)` (`derive_touchdowns=true`).
+  - **Staged Overtime & Shootout Resolution**: Ordered tie-resolution stages when regulation ends tied (e.g., NHL 5-minute OT with `40% / 40% / 20%` home/away/shootout weights, followed by a `50% / 50%` shootout), supporting asymmetric home/away splits, `counts_goals` flags (OT goals count toward GF/GA; shootout winners do not), and Log5/Pythagorean `strength_scaled=true` mode (keeps `continue` weight fixed while scaling the home/away decision pool by team strength).
+- **Full Composable Tiebreaker Engine**:
+  - **Club Soccer**: 2-team H2H (or multi-team mini-table) → GD → GF → Wins → GD+Shutouts.
+  - **NHL**: Points% → RW → ROW → Total Wins → official NHL H2H with the odd-game home-drop rule (`head_to_head_nhl`) → GD → GF.
+  - **NFL**: Complete 12-step division and wild-card tiebreaker lists (H2H including 3+-team wild-card sweeps, Division%, Common Games% with min-4 wild-card variant, Conference%, SOV, SOS, Combined PF+PA Conference/League Ranks, Net Points in Common/Conf/All, Net Touchdowns) with official `nfl_eliminate_and_restart` semantics and division-first reduction for multi-team wild-card ties.
+  - Configurable final fallback (`coin_flip` via seeded RNG or deterministic `alphabetical`).
 - **Deterministic Seeding**: Pass `--seed <n>` for reproducible Monte Carlo runs.
 - **Catch2 Test Suite**: Unit and end-to-end acceptance tests integrated via CMake `CTest`.
 
@@ -166,31 +172,42 @@ Tracked outcome types: `REG_WIN` (`win`/`w`), `REG_LOSS` (`loss`/`l`), `TIE` (`d
 ### Game Simulation & Staged Tie Resolution
 | Key | Values | Description |
 | :--- | :--- | :--- |
-| `sim_model` | `fixed_weights`, `poisson`, `pythagorean`*, `normal`* | Regulation simulation model (*`pythagorean` and `normal` full implementations in Milestone 3). |
-| `fixed_weights` | `h,a` or `h,a,t` | Outcome weights for `fixed_weights` (home win, away win, optional tie). |
-| `home_advantage` | float `> 0` | Multiplier for home offense / inverse multiplier for away offense in `poisson` (default `1.0`). |
-| `pythagorean_exponent` | float `> 0` | Exponent for Pythagorean win expectation (default `2.37`; Milestone 3). |
-| `normal_stddev` | float `> 0` | Score standard deviation for `normal` model (default `10.5`; Milestone 3). |
-| `derive_touchdowns` | `true\|false` | Derive NFL touchdowns as `floor(points / 7)` under `normal` model (Milestone 3). |
-| `tie_stage.<N>` | `name,h,a,c,WIN_OUT,LOSS_OUT[,counts_goals=bool][,strength_scaled=bool]` | 1-indexed tie-resolution stage run when regulation ends tied. `h`, `a`, `c` are weights for home win, away win, and continuing to the next stage (or ending in a `TIE` after the last stage). |
+| `sim_model` | `fixed_weights`, `poisson`, `pythagorean`, `normal` | Regulation simulation model. |
+| `fixed_weights` | `h,a` or `h,a,t` | Outcome weights for `fixed_weights` (and optional tie rate for `pythagorean`). |
+| `home_advantage` | float `> 0` | Home multiplier for `poisson`/`normal` means and Log5 odds bias for `pythagorean` (disabled on neutral-site games; default `1.0`). |
+| `pythagorean_exponent` | float `> 0` | Exponent for Pythagorean team strength (default `2.37`). |
+| `normal_stddev` | float `> 0` | Score standard deviation for `normal` model (default `10.5`). |
+| `derive_touchdowns` | `true\|false` | Derive touchdowns as `floor(points / 7)` under `normal` model (default `true` in `nfl` preset). |
+| `tie_stage.<N>` | `name,h,a,c,WIN_OUT,LOSS_OUT[,counts_goals=bool][,strength_scaled=bool]` | 1-indexed tie-resolution stage run when regulation ends tied. `h`, `a`, `c` are weights for home win, away win, and continuing to the next stage (or ending in a `TIE` after the last stage). When `strength_scaled=true`, `c` remains fixed and `h + a` is split via Log5 team strength adjusted by the stage's `h/a` ratio. |
 | `tie_stages` | `none` | Clears all regular-season tie-resolution stages. |
-| `playoff_tie_stage.<N>` | same as `tie_stage.<N>` | Playoff-specific tie-resolution override (e.g., NHL continuous OT with no shootout; Milestone 4). |
+| `playoff_tie_stage.<N>` | same as `tie_stage.<N>` | Playoff-specific tie-resolution override (e.g., NHL continuous OT with no shootout; active in Milestone 4). |
 
-#### Example: NHL Custom Asymmetric Overtime & Shootout Weights
+#### Example: NHL Custom Strength-Scaled Overtime & Asymmetric Shootout
 ```ini
 Settings
 preset=nhl
 home_advantage=1.04
-tie_stage.1=overtime,0.42,0.38,0.20,OT_WIN,OT_LOSS,counts_goals=true
-tie_stage.2=shootout,0.52,0.48,0.00,SO_WIN,SO_LOSS,counts_goals=false
+tie_stage.1=overtime,0.42,0.38,0.20,OT_WIN,OT_LOSS,counts_goals=true,strength_scaled=true
+tie_stage.2=shootout,0.52,0.48,0.00,SO_WIN,SO_LOSS,counts_goals=false,strength_scaled=false
+```
+
+#### Example: NFL Normal Score + Touchdowns Simulation
+```ini
+Settings
+preset=nfl
+sim_model=normal
+normal_stddev=10.5
+home_advantage=1.05
+derive_touchdowns=true
+output_position_buckets=true
 ```
 
 ### Tiebreakers & Output
 | Key | Values | Description |
 | :--- | :--- | :--- |
-| `tiebreakers` | comma-separated list or `none` | Ordered tiebreaker rules: `head_to_head` (`h2h`), `head_to_head_nhl` (`h2h_nhl`), `points_pct`, `regulation_wins` (`rw`), `regulation_and_ot_wins` (`row`), `total_wins` (`wins`), `goal_diff` (`gd`), `goals_for` (`gf`), `net_points` (`pd`), `net_touchdowns` (`net_td`), `shutouts`, `gd_plus_shutouts`, plus NFL rules (`division_win_pct`, `common_games_win_pct`, `conference_win_pct`, `strength_of_victory`, `strength_of_schedule`, `combined_pf_pa_conf_rank`, `combined_pf_pa_league_rank`, `net_points_common`, `net_points_conference`). |
-| `wildcard_tiebreakers` | comma-separated list or `none` | Separate tiebreaker list for wild-card seeding (Milestone 3/4). |
-| `multi_team_tie_mode` | `simultaneous`, `nfl_eliminate_and_restart` | How 3+ team ties are broken (`nfl_eliminate_and_restart` full logic in Milestone 3). |
+| `tiebreakers` | comma-separated list or `none` | Ordered tiebreaker rules: `head_to_head` (`h2h`), `head_to_head_nhl` (`h2h_nhl`), `points_pct`, `regulation_wins` (`rw`), `regulation_and_ot_wins` (`row`), `total_wins` (`wins`), `goal_diff` (`gd`), `goals_for` (`gf`), `net_points` (`pd`), `net_touchdowns` (`net_td`), `shutouts`, `gd_plus_shutouts`, `division_win_pct` (`div_pct`), `common_games_win_pct` (`common_pct`), `common_games_win_pct_min4` (`common_pct_min4`), `conference_win_pct` (`conf_pct`), `strength_of_victory` (`sov`), `strength_of_schedule` (`sos`), `combined_pf_pa_conf_rank` (`conf_pf_pa_rank`), `combined_pf_pa_league_rank` (`league_pf_pa_rank`), `net_points_common`, `net_points_conference`. |
+| `wildcard_tiebreakers` | comma-separated list or `none` | Separate tiebreaker list used when breaking multi-division / wild-card ties under `nfl_eliminate_and_restart`. |
+| `multi_team_tie_mode` | `simultaneous`, `nfl_eliminate_and_restart` | Simultaneous sorting vs. NFL eliminate-and-restart (reverts to step 1 on partial elimination and reduces intra-division clubs first in wild-card ties). |
 | `two_team_only_h2h` | `true\|false` | When `true`, `head_to_head` only applies to 2-team ties (matches Club Soccer rules). |
 | `final_fallback` | `coin_flip`, `alphabetical` | Tiebreaker fallback when all configured rules remain equal. |
 | `output_record_buckets` | `true\|false` | Emit record/points distribution table. |
@@ -222,6 +239,6 @@ season-simulator/
 
 - **Milestone 1 (Complete)**: Catch2 v3 unit & acceptance baseline test suite.
 - **Milestone 2 (Complete)**: RAII core modernization, `LeagueConfig` + zero-dependency `key=value` parser, built-in presets (`base`, `clubsoccer`, `nhl`, `nfl`), staged OT/SO simulation, unified `season-simulator` CLI, and retirement of legacy subclasses.
-- **Milestone 3 (Next)**: Full composable tiebreaker engine (NHL odd-game home-drop H2H, complete 12-step NFL division & wild-card tiebreakers with `nfl_eliminate_and_restart`), `pythagorean` and `normal` (+ `floor(points / 7)` TDs) regulation models, and Log5/Pythagorean strength-scaled OT/SO weights.
-- **Milestone 4**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
+- **Milestone 3 (Complete)**: Full composable tiebreaker engine (NHL odd-game home-drop H2H, complete 12-step NFL division & wild-card tiebreakers with `nfl_eliminate_and_restart`), `pythagorean` and `normal` (+ `floor(points / 7)` TDs) regulation models, and Log5/Pythagorean strength-scaled OT/SO weights.
+- **Milestone 4 (Next)**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
 - **Milestone 5**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).

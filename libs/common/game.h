@@ -40,8 +40,11 @@ public:
     Outcome getAwayOutcome() const;
 
     void setSimulatedOutcome(unsigned int hp, unsigned int ap, FinishType finish, Outcome homeOut, Outcome awayOut);
+    void setSimulatedTouchdowns(unsigned int homeTd, unsigned int awayTd);
     unsigned int getEffectiveHomePoints() const;
     unsigned int getEffectiveAwayPoints() const;
+    unsigned int getEffectiveHomeTouchdowns() const;
+    unsigned int getEffectiveAwayTouchdowns() const;
     Outcome getEffectiveHomeOutcome() const;
     Outcome getEffectiveAwayOutcome() const;
     FinishType getEffectiveFinishType() const;
@@ -70,6 +73,8 @@ private:
 
     unsigned int sim_home_points;
     unsigned int sim_away_points;
+    unsigned int sim_home_touchdowns;
+    unsigned int sim_away_touchdowns;
     FinishType sim_finish_type;
     Outcome sim_home_outcome;
     Outcome sim_away_outcome;

@@ -148,6 +148,7 @@ TiebreakerRule parseTiebreakerRule(const std::string& token) {
     if (v == "head_to_head_nhl" || v == "h2h_nhl") return TiebreakerRule::HeadToHeadNhl;
     if (v == "division_win_pct" || v == "div_pct") return TiebreakerRule::DivisionWinPct;
     if (v == "common_games_win_pct" || v == "common_pct") return TiebreakerRule::CommonGamesWinPct;
+    if (v == "common_games_win_pct_min4" || v == "common_pct_min4") return TiebreakerRule::CommonGamesWinPctMin4;
     if (v == "conference_win_pct" || v == "conf_pct") return TiebreakerRule::ConferenceWinPct;
     if (v == "strength_of_victory" || v == "sov") return TiebreakerRule::StrengthOfVictory;
     if (v == "strength_of_schedule" || v == "sos") return TiebreakerRule::StrengthOfSchedule;
@@ -198,6 +199,34 @@ LeagueConfig LeagueConfig::makePreset(const std::string& name) {
         cfg.extraGameColumns = ExtraGameColumns::Touchdowns;
         cfg.simModel = SimModel::FixedWeights;
         cfg.fixedWeights = {0.49, 0.49, 0.02};
+        cfg.pythagoreanExponent = 2.37;
+        cfg.normalStdDev = 10.5;
+        cfg.deriveTouchdownsFromPoints = true;
+        cfg.tiebreakers = {
+            TiebreakerRule::HeadToHead,
+            TiebreakerRule::DivisionWinPct,
+            TiebreakerRule::CommonGamesWinPct,
+            TiebreakerRule::ConferenceWinPct,
+            TiebreakerRule::StrengthOfVictory,
+            TiebreakerRule::StrengthOfSchedule,
+            TiebreakerRule::CombinedPfPaConfRank,
+            TiebreakerRule::CombinedPfPaLeagueRank,
+            TiebreakerRule::NetPointsCommon,
+            TiebreakerRule::NetPoints,
+            TiebreakerRule::NetTouchdowns
+        };
+        cfg.wildcardTiebreakers = {
+            TiebreakerRule::HeadToHead,
+            TiebreakerRule::ConferenceWinPct,
+            TiebreakerRule::CommonGamesWinPctMin4,
+            TiebreakerRule::StrengthOfVictory,
+            TiebreakerRule::StrengthOfSchedule,
+            TiebreakerRule::CombinedPfPaConfRank,
+            TiebreakerRule::CombinedPfPaLeagueRank,
+            TiebreakerRule::NetPointsConference,
+            TiebreakerRule::NetPoints,
+            TiebreakerRule::NetTouchdowns
+        };
         cfg.outputRecordBuckets = true;
         cfg.outputPositionBuckets = false;
         cfg.multiTeamMode = MultiTeamTieMode::NflEliminateAndRestart;
