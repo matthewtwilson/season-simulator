@@ -67,7 +67,6 @@ TEST_CASE("Base simulator handles malformed input and unknown teams safely", "[u
 
     auto res = runSeededPreset(input, "base", 1, 7u);
     CHECK(res.err.find("One or more invalid team: Ghost,Alpha,5,3") != std::string::npos);
-    CHECK(res.err.find("unimplemented") != std::string::npos);
     CHECK(res.out.find("Total League Games: 1") != std::string::npos);
     CHECK(res.out.find("League Games Played: 1") != std::string::npos);
     CHECK(res.out.find("Team,0-1,1-0,") != std::string::npos);
@@ -531,5 +530,51 @@ TEST_CASE("Pythagorean, Normal+TD, and strength-scaled OT/SO models behave as sp
         }
         CHECK(strongTwoPts > 820);
         CHECK(strongTwoPts < 940);
+    }
+
+    SECTION("Preseason games inform strength only when preseason_weight > 0 and never affect standings") {
+        const std::string scheduleBase =
+            "Teams\n"
+            "Contender\n"
+            "Underdog\n"
+            "\n"
+            "Preseason\n"
+            "Underdog,Contender,0,42\n"
+            "\n"
+            "Season\n"
+            "Underdog,Contender\n";
+
+        auto extractWins = [](const std::string& out, const std::string& name) {
+            auto lines = test_support::splitLines(out);
+            bool inRecord = false;
+            for (const auto& l : lines) {
+                if (l.rfind("Team,", 0) == 0) { inRecord = true; continue; }
+                if (inRecord && l.rfind(name + ",", 0) == 0) {
+                    auto p1 = l.find(',');
+                    auto p2 = l.find(',', p1 + 1);
+                    auto p3 = l.find(',', p2 + 1);
+                    return std::stoi(l.substr(p2 + 1, p3 - p2 - 1));
+                }
+            }
+            return -1;
+        };
+
+        // With preseason_weight=0.0, both teams are 0.50 -> ~50/50 split
+        auto noPre = runSeededPreset(
+            "Settings\npreset=base\nsim_model=pythagorean\npreseason_weight=0.0\n\n" + scheduleBase,
+            "base", 400, 123u);
+        CHECK(noPre.out.find("League Games Played: 0") != std::string::npos);
+        CHECK(noPre.out.find("Total League Games: 1") != std::string::npos);
+        const int winsNoPre = extractWins(noPre.out, "Contender");
+        CHECK(winsNoPre > 150);
+        CHECK(winsNoPre < 250);
+
+        // With preseason_weight=1.0, Contender (42-0 preseason -> strength 0.95 vs 0.05) dominates!
+        auto withPre = runSeededPreset(
+            "Settings\npreset=base\nsim_model=pythagorean\npreseason_weight=1.0\n\n" + scheduleBase,
+            "base", 400, 123u);
+        CHECK(withPre.out.find("League Games Played: 0") != std::string::npos);
+        const int winsWithPre = extractWins(withPre.out, "Contender");
+        CHECK(winsWithPre > 360);
     }
 }

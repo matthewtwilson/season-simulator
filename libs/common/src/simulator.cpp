@@ -2,6 +2,7 @@
 #include "../conference.h"
 #include "../division.h"
 #include "../game.h"
+#include "../playoffs.h"
 #include "../team.h"
 #include "../tiebreaker.h"
 
@@ -80,6 +81,8 @@ simulator::simulator(std::istream& infile,
                      std::vector<std::string> overrides,
                      std::string baseDir)
     : points(0)
+    , preseasonPoints(0)
+    , preseasonGamesCount(0)
     , totalRuns(0)
     , gen(std::random_device{}())
     , config(std::move(initialConfig))
@@ -100,17 +103,40 @@ const LeagueConfig& simulator::getConfig() const {
     return config;
 }
 
+void simulator::effectiveTeamStats(const team* t, double& effPf, double& effPa, double& effGp) const {
+    if (!t) {
+        effPf = 0.0;
+        effPa = 0.0;
+        effGp = 0.0;
+        return;
+    }
+    const double w = config.preseasonWeight;
+    effPf = static_cast<double>(t->getPointsFor()) + w * static_cast<double>(t->getPreseasonPointsFor());
+    effPa = static_cast<double>(t->getPointsAgainst()) + w * static_cast<double>(t->getPreseasonPointsAgainst());
+    effGp = static_cast<double>(t->getGamesPlayed()) + w * static_cast<double>(t->getPreseasonGamesPlayed());
+}
+
+double simulator::effectiveLeaguePpg() const {
+    const double w = config.preseasonWeight;
+    const double totalPts = static_cast<double>(points) + w * static_cast<double>(preseasonPoints);
+    const double totalGames = static_cast<double>(playedGames.size()) + w * static_cast<double>(preseasonGamesCount);
+    return (totalGames > 0.0) ? (totalPts / totalGames) : 0.0;
+}
+
 double simulator::computeTeamStrength(const team* t) const {
     if (!t) return 0.5;
     if (t->getManualRating().has_value()) {
         return std::clamp(*t->getManualRating(), 0.01, 0.99);
     }
-    if (t->getGamesPlayed() == 0) {
+
+    double pf = 0.0;
+    double pa = 0.0;
+    double gp = 0.0;
+    effectiveTeamStats(t, pf, pa, gp);
+    if (gp <= 0.0) {
         return 0.5;
     }
 
-    const double pf = static_cast<double>(t->getPointsFor());
-    const double pa = static_cast<double>(t->getPointsAgainst());
     if (pf <= 0.0 && pa <= 0.0) return 0.5;
     if (pa <= 0.0) return 0.95;
     if (pf <= 0.0) return 0.05;
@@ -401,8 +427,33 @@ void simulator::processTeam(const std::string& line) {
 
 void simulator::processPreseasonGame(const std::string& line) {
     if (line.empty()) return;
-    std::cerr << "unimplemented" << std::endl;
-    std::cout << "adding preseason game " << line << std::endl;
+
+    auto tokens = splitCsvTokens(line);
+    if (tokens.size() < 4) return;
+
+    if (isNeutralToken(tokens.back())) {
+        tokens.pop_back();
+    }
+    if (tokens.size() < 4) return;
+
+    team* awayTeam = getTeam(tokens[0]);
+    team* homeTeam = getTeam(tokens[1]);
+    if (!homeTeam || !awayTeam) {
+        std::cerr << "One or more invalid team in Preseason: " << line << std::endl;
+        return;
+    }
+
+    unsigned int awayPts = 0;
+    unsigned int homePts = 0;
+    if (!parseUnsignedInt(tokens[2], awayPts) || !parseUnsignedInt(tokens[3], homePts)) {
+        std::cerr << "Invalid scores in Preseason game line: " << line << std::endl;
+        return;
+    }
+
+    preseasonPoints += homePts + awayPts;
+    ++preseasonGamesCount;
+    homeTeam->addPreseasonGame(homePts, awayPts);
+    awayTeam->addPreseasonGame(awayPts, homePts);
 }
 
 void simulator::processRegularSeasonGame(const std::string& line) {
@@ -499,52 +550,103 @@ void simulator::processRegularSeasonGame(const std::string& line) {
 
 void simulator::processPostseasonGame(const std::string& line) {
     if (line.empty()) return;
-    std::cerr << "unimplemented" << std::endl;
-    std::cout << "adding Postseason Game " << line << std::endl;
+
+    auto tokens = splitCsvTokens(line);
+    if (tokens.size() < 4) return;
+
+    bool neutral = false;
+    if (isNeutralToken(tokens.back())) {
+        neutral = true;
+        tokens.pop_back();
+    }
+    if (tokens.size() < 4) return;
+
+    team* awayTeam = getTeam(tokens[0]);
+    team* homeTeam = getTeam(tokens[1]);
+    if (!homeTeam || !awayTeam) {
+        std::cerr << "One or more invalid team in Postseason: " << line << std::endl;
+        return;
+    }
+
+    unsigned int awayPts = 0;
+    unsigned int homePts = 0;
+    if (!parseUnsignedInt(tokens[2], awayPts) || !parseUnsignedInt(tokens[3], homePts)) {
+        std::cerr << "Invalid scores in Postseason game line: " << line << std::endl;
+        return;
+    }
+
+    auto g = std::make_unique<game>(homeTeam, awayTeam, homePts, awayPts, false);
+    g->setSeasonType(game::post);
+    g->setPlayed(true);
+    g->setNeutralSite(neutral);
+
+    FinishType finish = FinishType::Regulation;
+    if (config.extraGameColumns == ExtraGameColumns::Finish && tokens.size() >= 5) {
+        finish = parseFinishToken(tokens[4]);
+        g->setFinishType(finish);
+    }
+
+    Outcome homeOut = Outcome::Tie;
+    Outcome awayOut = Outcome::Tie;
+    if (homePts > awayPts) {
+        homeOut = (finish == FinishType::Overtime) ? Outcome::OtWin
+                 : (finish == FinishType::Shootout) ? Outcome::SoWin
+                                                    : Outcome::RegWin;
+        awayOut = (finish == FinishType::Overtime) ? Outcome::OtLoss
+                 : (finish == FinishType::Shootout) ? Outcome::SoLoss
+                                                    : Outcome::RegLoss;
+    } else if (awayPts > homePts) {
+        awayOut = (finish == FinishType::Overtime) ? Outcome::OtWin
+                 : (finish == FinishType::Shootout) ? Outcome::SoWin
+                                                    : Outcome::RegWin;
+        homeOut = (finish == FinishType::Overtime) ? Outcome::OtLoss
+                 : (finish == FinishType::Shootout) ? Outcome::SoLoss
+                                                    : Outcome::RegLoss;
+    }
+    g->setOutcomes(homeOut, awayOut);
+
+    playedPostseasonGamePtrs.push_back(g.get());
+    playedPostseasonGames.push_back(std::move(g));
 }
 
-void simulator::precalculateProbability(game* g) {
-    const double leaguePpg = playedGames.empty()
-        ? 0.0
-        : static_cast<double>(points) / static_cast<double>(playedGames.size());
+std::vector<double> simulator::computeMatchupParams(const team* home, const team* away, bool neutral) const {
+    const double leaguePpg = effectiveLeaguePpg();
 
     switch (config.simModel) {
     case SimModel::FixedWeights: {
-        g->setProbability(config.fixedWeights);
-        break;
+        return config.fixedWeights;
     }
     case SimModel::Poisson: {
         double homeExp = 1.0;
         double awayExp = 1.0;
         if (leaguePpg > 0.0) {
-            const double homePpg = static_cast<double>(g->getHome()->getPointsFor()) /
-                                   std::max(1u, g->getHome()->getGamesPlayed());
-            const double awayPpg = static_cast<double>(g->getAway()->getPointsFor()) /
-                                   std::max(1u, g->getAway()->getGamesPlayed());
-            const double homeDefPpg = static_cast<double>(g->getHome()->getPointsAgainst()) /
-                                      std::max(1u, g->getHome()->getGamesPlayed());
-            const double awayDefPpg = static_cast<double>(g->getAway()->getPointsAgainst()) /
-                                      std::max(1u, g->getAway()->getGamesPlayed());
+            double hPf = 0.0, hPa = 0.0, hGp = 0.0;
+            double aPf = 0.0, aPa = 0.0, aGp = 0.0;
+            effectiveTeamStats(home, hPf, hPa, hGp);
+            effectiveTeamStats(away, aPf, aPa, aGp);
+
+            const double homePpg = hPf / std::max(1.0, hGp);
+            const double awayPpg = aPf / std::max(1.0, aGp);
+            const double homeDefPpg = hPa / std::max(1.0, hGp);
+            const double awayDefPpg = aPa / std::max(1.0, aGp);
 
             homeExp = (homePpg * awayDefPpg) / (leaguePpg / 2.0);
             awayExp = (awayPpg * homeDefPpg) / (leaguePpg / 2.0);
         } else {
-            homeExp = 2.0 * computeTeamStrength(g->getHome());
-            awayExp = 2.0 * computeTeamStrength(g->getAway());
+            homeExp = 2.0 * computeTeamStrength(home);
+            awayExp = 2.0 * computeTeamStrength(away);
         }
 
-        if (!g->isNeutralSite() && config.homeAdvantage != 1.0) {
+        if (!neutral && config.homeAdvantage != 1.0) {
             homeExp *= config.homeAdvantage;
             awayExp /= config.homeAdvantage;
         }
-
-        g->setProbability({homeExp, awayExp});
-        break;
+        return {homeExp, awayExp};
     }
     case SimModel::Pythagorean: {
-        const double pHomeStr = computeTeamStrength(g->getHome());
-        const double pAwayStr = computeTeamStrength(g->getAway());
-        const double oddsBias = g->isNeutralSite() ? 1.0 : config.homeAdvantage;
+        const double pHomeStr = computeTeamStrength(home);
+        const double pAwayStr = computeTeamStrength(away);
+        const double oddsBias = neutral ? 1.0 : config.homeAdvantage;
         const double pHomeWin = computeLog5WinProb(pHomeStr, pAwayStr, oddsBias);
 
         double tieProb = 0.0;
@@ -557,11 +659,9 @@ void simulator::precalculateProbability(game* g) {
 
         const double decisivePool = 1.0 - tieProb;
         if (tieProb > 0.0) {
-            g->setProbability({decisivePool * pHomeWin, decisivePool * (1.0 - pHomeWin), tieProb});
-        } else {
-            g->setProbability({pHomeWin, 1.0 - pHomeWin});
+            return {decisivePool * pHomeWin, decisivePool * (1.0 - pHomeWin), tieProb};
         }
-        break;
+        return {pHomeWin, 1.0 - pHomeWin};
     }
     case SimModel::Normal: {
         const double defaultTeamMean = (leaguePpg > 0.0) ? (leaguePpg / 2.0) : 21.0;
@@ -569,37 +669,44 @@ void simulator::precalculateProbability(game* g) {
         double awayMean = defaultTeamMean;
 
         if (leaguePpg > 0.0) {
-            const auto* home = g->getHome();
-            const auto* away = g->getAway();
-            const double homeOff = (home->getGamesPlayed() > 0)
-                ? static_cast<double>(home->getPointsFor()) / static_cast<double>(home->getGamesPlayed())
+            double hPf = 0.0, hPa = 0.0, hGp = 0.0;
+            double aPf = 0.0, aPa = 0.0, aGp = 0.0;
+            effectiveTeamStats(home, hPf, hPa, hGp);
+            effectiveTeamStats(away, aPf, aPa, aGp);
+
+            const double homeOff = (hGp > 0.0)
+                ? (hPf / hGp)
                 : defaultTeamMean * (2.0 * computeTeamStrength(home));
-            const double awayOff = (away->getGamesPlayed() > 0)
-                ? static_cast<double>(away->getPointsFor()) / static_cast<double>(away->getGamesPlayed())
+            const double awayOff = (aGp > 0.0)
+                ? (aPf / aGp)
                 : defaultTeamMean * (2.0 * computeTeamStrength(away));
-            const double homeDef = (home->getGamesPlayed() > 0)
-                ? static_cast<double>(home->getPointsAgainst()) / static_cast<double>(home->getGamesPlayed())
+            const double homeDef = (hGp > 0.0)
+                ? (hPa / hGp)
                 : defaultTeamMean * (2.0 * (1.0 - computeTeamStrength(home)));
-            const double awayDef = (away->getGamesPlayed() > 0)
-                ? static_cast<double>(away->getPointsAgainst()) / static_cast<double>(away->getGamesPlayed())
+            const double awayDef = (aGp > 0.0)
+                ? (aPa / aGp)
                 : defaultTeamMean * (2.0 * (1.0 - computeTeamStrength(away)));
 
             homeMean = (homeOff * awayDef) / defaultTeamMean;
             awayMean = (awayOff * homeDef) / defaultTeamMean;
         } else {
-            homeMean = defaultTeamMean * (2.0 * computeTeamStrength(g->getHome()));
-            awayMean = defaultTeamMean * (2.0 * computeTeamStrength(g->getAway()));
+            homeMean = defaultTeamMean * (2.0 * computeTeamStrength(home));
+            awayMean = defaultTeamMean * (2.0 * computeTeamStrength(away));
         }
 
-        if (!g->isNeutralSite() && config.homeAdvantage != 1.0) {
+        if (!neutral && config.homeAdvantage != 1.0) {
             homeMean *= config.homeAdvantage;
             awayMean /= config.homeAdvantage;
         }
+        return {homeMean, awayMean};
+    }
+    }
 
-        g->setProbability({homeMean, awayMean});
-        break;
-    }
-    }
+    return config.fixedWeights;
+}
+
+void simulator::precalculateProbability(game* g) {
+    g->setProbability(computeMatchupParams(g->getHome(), g->getAway(), g->isNeutralSite()));
 }
 
 void simulator::resolveTiedGame(game* g,
@@ -665,11 +772,79 @@ void simulator::resolveTiedGame(game* g,
             recordStats(homeGoals, awayGoals, finish, stage.loserOutcome, stage.winnerOutcome);
             return;
         }
-        // pick == 2: continue to next tie-resolution stage
     }
 
-    // No stage decided a winner (e.g., soccer draws or final stage continue weight)
     recordStats(homeGoals, awayGoals, FinishType::Regulation, Outcome::Tie, Outcome::Tie);
+}
+
+team* simulator::simulatePlayoffGame(team* home, team* away, bool neutral) {
+    const auto params = computeMatchupParams(home, away, neutral);
+
+    bool regTied = false;
+    if (config.simModel == SimModel::Poisson) {
+        const double homeMean = (params.size() >= 1) ? params[0] : 0.0;
+        const double awayMean = (params.size() >= 2) ? params[1] : 0.0;
+        const unsigned int hg = (homeMean > 0.0)
+            ? static_cast<unsigned int>(std::poisson_distribution<int>(homeMean)(gen))
+            : 0u;
+        const unsigned int ag = (awayMean > 0.0)
+            ? static_cast<unsigned int>(std::poisson_distribution<int>(awayMean)(gen))
+            : 0u;
+        if (hg > ag) return home;
+        if (ag > hg) return away;
+        regTied = true;
+    } else if (config.simModel == SimModel::Normal) {
+        const double homeMean = (params.size() >= 1) ? params[0] : 21.0;
+        const double awayMean = (params.size() >= 2) ? params[1] : 21.0;
+        const unsigned int hp = static_cast<unsigned int>(
+            std::max(0.0, std::round(std::normal_distribution<double>(homeMean, config.normalStdDev)(gen))));
+        const unsigned int ap = static_cast<unsigned int>(
+            std::max(0.0, std::round(std::normal_distribution<double>(awayMean, config.normalStdDev)(gen))));
+        if (hp > ap) return home;
+        if (ap > hp) return away;
+        regTied = true;
+    } else {
+        std::discrete_distribution<> d(params.begin(), params.end());
+        const int result = d(gen);
+        if (result == 0) return home;
+        if (result == 1) return away;
+        regTied = true;
+    }
+
+    if (regTied) {
+        for (const auto& stage : config.playoffTieStages) {
+            double wHome = stage.homeWinWeight;
+            double wAway = stage.awayWinWeight;
+            const double wContinue = stage.continueWeight;
+
+            if (stage.strengthScaled) {
+                const double decisionPool = wHome + wAway;
+                const double pHomeStr = computeTeamStrength(home);
+                const double pAwayStr = computeTeamStrength(away);
+                const double stageBias = (!neutral && wHome > 0.0 && wAway > 0.0)
+                    ? (wHome / wAway)
+                    : 1.0;
+                const double pHomeWin = computeLog5WinProb(pHomeStr, pAwayStr, stageBias);
+                wHome = decisionPool * pHomeWin;
+                wAway = decisionPool * (1.0 - pHomeWin);
+            }
+
+            std::array<double, 3> weights = {wHome, wAway, wContinue};
+            std::discrete_distribution<> dist(weights.begin(), weights.end());
+            const int pick = dist(gen);
+            if (pick == 0) return home;
+            if (pick == 1) return away;
+        }
+    }
+
+    // Playoff games cannot end in a tie: decisive sudden-death OT fallback
+    double pHome = 0.5;
+    if (config.simModel != SimModel::FixedWeights) {
+        const double oddsBias = neutral ? 1.0 : config.homeAdvantage;
+        pHome = computeLog5WinProb(computeTeamStrength(home), computeTeamStrength(away), oddsBias);
+    }
+    std::bernoulli_distribution suddenDeath(pHome);
+    return suddenDeath(gen) ? home : away;
 }
 
 void simulator::simulateOneFutureGame(game* g) {
@@ -747,7 +922,6 @@ void simulator::simulateOneFutureGame(game* g) {
         return;
     }
 
-    // FixedWeights and Pythagorean win-probability models
     const auto& weights = g->getProbability();
     std::discrete_distribution<> d(weights.begin(), weights.end());
     const int result = d(gen);
@@ -789,6 +963,14 @@ void simulator::simulateFutureGames(unsigned long long runs) {
         }
     }
 
+    playoffStructure = computePlayoffStructure(config, teams, conferences, divisions);
+    const bool runPlayoffs = config.playoffs.enabled && playoffStructure.maxSeedsPerBracket > 0;
+    if (runPlayoffs) {
+        for (auto* t : teams) {
+            t->initializePlayoffBuckets(playoffStructure.maxSeedsPerBracket, playoffStructure.totalRounds);
+        }
+    }
+
     auto checkpoint = runs / 20;
     if (checkpoint < 1) checkpoint = 1;
     const auto startTime = std::clock();
@@ -821,6 +1003,19 @@ void simulator::simulateFutureGames(unsigned long long runs) {
         }
 
         sortTeams();
+
+        if (runPlayoffs) {
+            PlayoffContext pctx{
+                config,
+                teams,
+                conferences,
+                divisions,
+                playedPostseasonGamePtrs,
+                [this](std::vector<team*>& group, bool isWildcard) { sortGroup(group, isWildcard); },
+                [this](team* h, team* a, bool neutral) { return simulatePlayoffGame(h, a, neutral); }
+            };
+            simulatePostseason(pctx, playoffStructure);
+        }
     }
 }
 
@@ -829,6 +1024,32 @@ void simulator::breakTie(std::vector<team*>::iterator first,
                          bool isWildcard) {
     TiebreakerContext ctx{config, teams, allRegularGames, gen};
     breakTies(first, last, ctx, isWildcard);
+}
+
+void simulator::sortGroup(std::vector<team*>& group, bool isWildcard) {
+    auto primaryComp = [this](const team* a, const team* b) {
+        return calculatePrimarySortKey(a) > calculatePrimarySortKey(b);
+    };
+    auto samePrimaryKey = [this](const team* a, const team* b) {
+        return std::abs(calculatePrimarySortKey(a) - calculatePrimarySortKey(b)) <= 1e-12;
+    };
+
+    std::sort(group.begin(), group.end(), primaryComp);
+
+    if (!config.tiebreakers.empty()) {
+        std::size_t n = group.size();
+        std::size_t i = 0;
+        while (i < n) {
+            std::size_t j = i + 1;
+            while (j < n && samePrimaryKey(group[j], group[i])) ++j;
+            if (j - i > 1) {
+                auto first = group.begin() + static_cast<std::ptrdiff_t>(i);
+                auto last = group.begin() + static_cast<std::ptrdiff_t>(j);
+                breakTie(first, last, isWildcard);
+            }
+            i = j;
+        }
+    }
 }
 
 void simulator::sortTeams() {
@@ -867,23 +1088,7 @@ void simulator::sortTeams() {
     } else {
         for (const auto& d : divisions) {
             auto divTeams = d->getDivisionTeams();
-            std::sort(divTeams.begin(), divTeams.end(), primaryComp);
-
-            if (!config.tiebreakers.empty()) {
-                std::size_t dn = divTeams.size();
-                std::size_t di = 0;
-                while (di < dn) {
-                    std::size_t dj = di + 1;
-                    while (dj < dn && samePrimaryKey(divTeams[dj], divTeams[di])) ++dj;
-                    if (dj - di > 1) {
-                        breakTie(divTeams.begin() + static_cast<std::ptrdiff_t>(di),
-                                 divTeams.begin() + static_cast<std::ptrdiff_t>(dj),
-                                 false);
-                    }
-                    di = dj;
-                }
-            }
-
+            sortGroup(divTeams, false);
             for (std::size_t p = 0; p < divTeams.size(); ++p) {
                 divTeams[p]->incrementPositionBucket(static_cast<unsigned int>(p));
             }
@@ -912,10 +1117,17 @@ void simulator::output() {
         }
     }
 
-    if (config.outputPositionBuckets) {
-        const auto savedFlags = std::cout.flags();
-        const auto savedPrec = std::cout.precision();
+    const auto savedFlags = std::cout.flags();
+    const auto savedPrec = std::cout.precision();
 
+    auto printPct = [this](unsigned int count) {
+        const double pct = (totalRuns > 0)
+            ? (static_cast<double>(count) * 100.0 / static_cast<double>(totalRuns))
+            : 0.0;
+        std::cout << std::fixed << std::setprecision(1) << pct << "%,";
+    };
+
+    if (config.outputPositionBuckets) {
         std::cout << std::endl;
         if (divisions.empty()) {
             std::cout << "Team,";
@@ -927,10 +1139,7 @@ void simulator::output() {
             for (const auto* t : teams) {
                 std::cout << t->getName() << ',';
                 for (std::size_t p = 0; p < teams.size(); ++p) {
-                    const double pct = (totalRuns > 0)
-                        ? (static_cast<double>(t->getPositionBuckets()[p]) * 100.0 / static_cast<double>(totalRuns))
-                        : 0.0;
-                    std::cout << std::fixed << std::setprecision(1) << pct << "%,";
+                    printPct(t->getPositionBuckets()[p]);
                 }
                 std::cout << std::endl;
             }
@@ -947,20 +1156,64 @@ void simulator::output() {
                 for (const auto* t : divTeams) {
                     std::cout << t->getName() << ',';
                     for (std::size_t p = 0; p < divTeams.size(); ++p) {
-                        const double pct = (totalRuns > 0)
-                            ? (static_cast<double>(t->getPositionBuckets()[p]) * 100.0 / static_cast<double>(totalRuns))
-                            : 0.0;
-                        std::cout << std::fixed << std::setprecision(1) << pct << "%,";
+                        printPct(t->getPositionBuckets()[p]);
                     }
                     std::cout << std::endl;
                 }
                 std::cout << std::endl;
             }
         }
-
-        std::cout.flags(savedFlags);
-        std::cout.precision(savedPrec);
     }
+
+    if (config.playoffs.enabled && config.outputPlayoffOdds && playoffStructure.maxSeedsPerBracket > 0) {
+        auto emitSeedTable = [&](const std::string& header, const std::vector<team*>& group) {
+            std::cout << std::endl << header << std::endl;
+            std::cout << "Team,MadePlayoffs,";
+            for (unsigned int s = 1; s <= playoffStructure.maxSeedsPerBracket; ++s) {
+                std::cout << "Seed" << s << ',';
+            }
+            std::cout << std::endl;
+
+            for (const auto* t : group) {
+                std::cout << t->getName() << ',';
+                printPct(t->getPlayoffBerths());
+                const auto& sb = t->getSeedBuckets();
+                for (unsigned int s = 0; s < playoffStructure.maxSeedsPerBracket; ++s) {
+                    printPct((s < sb.size()) ? sb[s] : 0u);
+                }
+                std::cout << std::endl;
+            }
+        };
+
+        if (playoffStructure.multiConference) {
+            for (const auto& conf : conferences) {
+                emitSeedTable("Playoff Seeding (" + conf->getName() + ")", conf->getConferenceTeams());
+            }
+        } else {
+            emitSeedTable("Playoff Seeding", teams);
+        }
+
+        std::cout << std::endl << "Playoff Odds" << std::endl;
+        std::cout << "Team,MadePlayoffs,";
+        for (std::size_t r = 1; r < playoffStructure.roundLabels.size(); ++r) {
+            std::cout << playoffStructure.roundLabels[r] << ',';
+        }
+        std::cout << "Champion," << std::endl;
+
+        for (const auto* t : teams) {
+            std::cout << t->getName() << ',';
+            printPct(t->getPlayoffBerths());
+            const auto& rb = t->getRoundBuckets();
+            for (std::size_t r = 1; r < playoffStructure.roundLabels.size(); ++r) {
+                printPct((r < rb.size()) ? rb[r] : 0u);
+            }
+            printPct(t->getChampionships());
+            std::cout << std::endl;
+        }
+    }
+
+    std::cout.flags(savedFlags);
+    std::cout.precision(savedPrec);
 }
 
 team* simulator::getTeam(const std::string& name) const {

@@ -126,6 +126,83 @@ std::string toLowerString(const std::string& s) {
     return res;
 }
 
+std::string expandHomePattern(const std::string& rawPattern) {
+    std::string trimmed = trimString(rawPattern);
+    if (trimmed.empty()) {
+        throw std::invalid_argument("Empty playoff home pattern");
+    }
+
+    // Check if dash-separated counts like "2-2-1-1-1" or "2-3-2"
+    if (trimmed.find('-') != std::string::npos || std::isdigit(static_cast<unsigned char>(trimmed[0]))) {
+        auto parts = splitTokenList(trimmed, '-');
+        if (parts.empty()) {
+            throw std::invalid_argument("Invalid playoff home pattern: " + rawPattern);
+        }
+        std::string expanded;
+        bool isHomeBlock = true;
+        for (const auto& p : parts) {
+            unsigned int count = parseUint(p);
+            if (count == 0) {
+                throw std::invalid_argument("Playoff home pattern block count must be >= 1: " + rawPattern);
+            }
+            expanded.append(count, isHomeBlock ? 'H' : 'A');
+            isHomeBlock = !isHomeBlock;
+        }
+        return expanded;
+    }
+
+    // Otherwise explicit sequence of H / A / N characters
+    std::string result;
+    result.reserve(trimmed.size());
+    for (char ch : trimmed) {
+        char up = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        if (up != 'H' && up != 'A' && up != 'N') {
+            throw std::invalid_argument("Invalid character in playoff home pattern (expected H, A, or N): " + rawPattern);
+        }
+        result.push_back(up);
+    }
+    return result;
+}
+
+unsigned int PlayoffConfig::bestOfForRound(std::size_t roundIdx) const {
+    if (seriesLengths.empty()) return 1u;
+    if (roundIdx < seriesLengths.size()) return seriesLengths[roundIdx];
+    return seriesLengths.back();
+}
+
+std::string PlayoffConfig::homePatternForRound(std::size_t roundIdx, unsigned int bestOf, bool isFinalRound) const {
+    if (isFinalRound && neutralFinal) {
+        return std::string(std::max(1u, bestOf), 'N');
+    }
+
+    std::string pat;
+    if (roundIdx < roundHomePatterns.size() && !roundHomePatterns[roundIdx].empty()) {
+        pat = roundHomePatterns[roundIdx];
+    } else if (!defaultHomePattern.empty() && defaultHomePattern.size() >= bestOf) {
+        pat = defaultHomePattern.substr(0, bestOf);
+    } else {
+        if (bestOf <= 1) pat = "H";
+        else if (bestOf == 3) pat = "HAH";
+        else if (bestOf == 5) pat = "HHAAH";
+        else if (bestOf == 7) pat = "HHAAHAH";
+        else {
+            pat.reserve(bestOf);
+            for (unsigned int i = 0; i < bestOf; ++i) {
+                pat.push_back((i % 2 == 0) ? 'H' : 'A');
+            }
+        }
+    }
+
+    // Extend or trim to match bestOf games
+    while (pat.size() < bestOf) {
+        pat.push_back(pat.back());
+    }
+    if (pat.size() > bestOf) {
+        pat.resize(bestOf);
+    }
+    return pat;
+}
+
 Outcome parseOutcome(const std::string& token) {
     auto v = toLowerString(trimString(token));
     if (v == "reg_win" || v == "win" || v == "w") return Outcome::RegWin;
@@ -227,6 +304,16 @@ LeagueConfig LeagueConfig::makePreset(const std::string& name) {
             TiebreakerRule::NetPoints,
             TiebreakerRule::NetTouchdowns
         };
+        cfg.playoffTieStages = {
+            {"overtime", 0.50, 0.50, 0.00, Outcome::OtWin, Outcome::OtLoss, true, false}
+        };
+        cfg.playoffs.enabled = false;
+        cfg.playoffs.qualifiersPerDivision = 1;
+        cfg.playoffs.wildcardsPerConference = 3;
+        cfg.playoffs.divisionWinnersTopSeeds = true;
+        cfg.playoffs.reseedEachRound = true;
+        cfg.playoffs.seriesLengths = {1, 1, 1, 1};
+        cfg.playoffs.neutralFinal = true;
         cfg.outputRecordBuckets = true;
         cfg.outputPositionBuckets = false;
         cfg.multiTeamMode = MultiTeamTieMode::NflEliminateAndRestart;
@@ -272,6 +359,14 @@ LeagueConfig LeagueConfig::makePreset(const std::string& name) {
         cfg.playoffTieStages = {
             {"overtime", 0.50, 0.50, 0.00, Outcome::OtWin, Outcome::OtLoss, true, false}
         };
+        cfg.playoffs.enabled = false;
+        cfg.playoffs.qualifiersPerDivision = 3;
+        cfg.playoffs.wildcardsPerConference = 2;
+        cfg.playoffs.divisionWinnersTopSeeds = true;
+        cfg.playoffs.reseedEachRound = false;
+        cfg.playoffs.seriesLengths = {7, 7, 7, 7};
+        cfg.playoffs.defaultHomePattern = "HHAAHAH";
+        cfg.playoffs.neutralFinal = false;
         cfg.tiebreakers = {
             TiebreakerRule::PointsPct,
             TiebreakerRule::RegulationWins,
@@ -493,6 +588,87 @@ void LeagueConfig::applySettingLine(const std::string& rawLine, const std::strin
 
     if (key == "output_playoff_odds") {
         outputPlayoffOdds = parseBool(value);
+        return;
+    }
+
+    if (key == "playoffs_enabled" || key == "playoffs") {
+        playoffs.enabled = parseBool(value);
+        if (playoffs.enabled) outputPlayoffOdds = true;
+        return;
+    }
+
+    if (key == "playoff_qualifiers_per_division" || key == "playoff_div_qualifiers") {
+        playoffs.qualifiersPerDivision = parseUint(value);
+        if (playoffs.qualifiersPerDivision > 0) {
+            playoffs.enabled = true;
+            outputPlayoffOdds = true;
+        }
+        return;
+    }
+
+    if (key == "playoff_wildcards" || key == "playoff_wildcards_per_conference") {
+        playoffs.wildcardsPerConference = parseUint(value);
+        if (playoffs.wildcardsPerConference > 0) {
+            playoffs.enabled = true;
+            outputPlayoffOdds = true;
+        }
+        return;
+    }
+
+    if (key == "playoff_teams" || key == "playoff_teams_per_conference") {
+        playoffs.totalQualifiersPerConference = parseUint(value);
+        if (playoffs.totalQualifiersPerConference > 0) {
+            playoffs.enabled = true;
+            outputPlayoffOdds = true;
+        }
+        return;
+    }
+
+    if (key == "playoff_div_winners_top_seeds") {
+        playoffs.divisionWinnersTopSeeds = parseBool(value);
+        return;
+    }
+
+    if (key == "playoff_reseed" || key == "playoff_reseed_each_round") {
+        playoffs.reseedEachRound = parseBool(value);
+        return;
+    }
+
+    if (key == "playoff_series_lengths") {
+        playoffs.seriesLengths.clear();
+        for (const auto& tok : splitTokenList(value, ',')) {
+            unsigned int n = parseUint(tok);
+            if (n == 0 || (n % 2 == 0)) {
+                throw std::invalid_argument("playoff_series_lengths entries must be odd integers >= 1: " + value);
+            }
+            playoffs.seriesLengths.push_back(n);
+        }
+        if (playoffs.seriesLengths.empty()) {
+            throw std::invalid_argument("playoff_series_lengths cannot be empty");
+        }
+        return;
+    }
+
+    if (key == "playoff_home_pattern") {
+        playoffs.defaultHomePattern = expandHomePattern(value);
+        return;
+    }
+
+    if (key.rfind("playoff_home_pattern.", 0) == 0) {
+        unsigned int oneBased = parseUint(key.substr(21));
+        if (oneBased == 0) {
+            throw std::invalid_argument("playoff_home_pattern round index must be >= 1");
+        }
+        std::size_t idx = static_cast<std::size_t>(oneBased - 1);
+        if (idx >= playoffs.roundHomePatterns.size()) {
+            playoffs.roundHomePatterns.resize(idx + 1);
+        }
+        playoffs.roundHomePatterns[idx] = expandHomePattern(value);
+        return;
+    }
+
+    if (key == "playoff_neutral_final") {
+        playoffs.neutralFinal = parseBool(value);
         return;
     }
 

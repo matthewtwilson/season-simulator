@@ -102,6 +102,22 @@ struct TieResolutionStage {
     bool strengthScaled = false;
 };
 
+struct PlayoffConfig {
+    bool enabled = false;
+    unsigned int qualifiersPerDivision = 0;
+    unsigned int wildcardsPerConference = 0;
+    unsigned int totalQualifiersPerConference = 0;
+    bool divisionWinnersTopSeeds = true;
+    bool reseedEachRound = false;
+    std::vector<unsigned int> seriesLengths;      // per round best-of-N (odd >= 1), last repeats if more rounds
+    std::vector<std::string> roundHomePatterns;   // per round pattern ('H','A','N'), empty uses default
+    std::string defaultHomePattern;               // fallback pattern (e.g. "HHAAHAH" from "2-2-1-1-1")
+    bool neutralFinal = false;
+
+    unsigned int bestOfForRound(std::size_t roundIdx) const;
+    std::string homePatternForRound(std::size_t roundIdx, unsigned int bestOf, bool isFinalRound) const;
+};
+
 struct LeagueConfig {
     std::string presetName = "base";
 
@@ -126,6 +142,9 @@ struct LeagueConfig {
     std::vector<TieResolutionStage> tieStages;
     std::vector<TieResolutionStage> playoffTieStages;
 
+    // Postseason / playoff configuration
+    PlayoffConfig playoffs;
+
     // Tiebreaker configuration
     std::vector<TiebreakerRule> tiebreakers;
     std::vector<TiebreakerRule> wildcardTiebreakers;
@@ -148,6 +167,7 @@ struct LeagueConfig {
 
 std::string trimString(const std::string& s);
 std::string toLowerString(const std::string& s);
+std::string expandHomePattern(const std::string& rawPattern);
 Outcome parseOutcome(const std::string& token);
 TiebreakerRule parseTiebreakerRule(const std::string& token);
 

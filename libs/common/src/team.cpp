@@ -6,7 +6,9 @@
 namespace SIMULATOR {
 
 team::team(const std::string& inName, unsigned int numResults)
-    : preseason_points_for(0)
+    : playoff_berths(0)
+    , championships(0)
+    , preseason_points_for(0)
     , preseason_points_against(0)
     , preseason_games_played(0)
     , points_for(0)
@@ -128,6 +130,38 @@ void team::initializeRecordBuckets(unsigned int sz) {
 void team::initializePositionBuckets(unsigned int sz) {
     positionBuckets.assign(sz, 0);
 }
+
+void team::initializePlayoffBuckets(unsigned int maxSeeds, unsigned int maxRounds) {
+    playoff_berths = 0;
+    championships = 0;
+    seedBuckets.assign(maxSeeds, 0);
+    roundBuckets.assign(maxRounds, 0);
+}
+
+void team::incrementPlayoffBerth() {
+    ++playoff_berths;
+}
+
+void team::incrementSeedBucket(unsigned int seedIndex) {
+    if (seedIndex < seedBuckets.size()) {
+        ++seedBuckets[seedIndex];
+    }
+}
+
+void team::incrementRoundReached(unsigned int roundIndex) {
+    if (roundIndex < roundBuckets.size()) {
+        ++roundBuckets[roundIndex];
+    }
+}
+
+void team::incrementChampionships() {
+    ++championships;
+}
+
+unsigned int team::getPlayoffBerths() const { return playoff_berths; }
+unsigned int team::getChampionships() const { return championships; }
+const std::vector<unsigned int>& team::getSeedBuckets() const { return seedBuckets; }
+const std::vector<unsigned int>& team::getRoundBuckets() const { return roundBuckets; }
 
 const std::vector<unsigned int>& team::getResults() const {
     return results;

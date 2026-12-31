@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "playoffs.h"
 #include <istream>
 #include <memory>
 #include <random>
@@ -50,6 +51,8 @@ protected:
                          unsigned int awayGoals,
                          bool trackGoals,
                          bool trackTouchdowns = false);
+    team* simulatePlayoffGame(team* home, team* away, bool neutral);
+    void sortGroup(std::vector<team*>& group, bool isWildcard);
     void sortTeams();
     void breakTie(std::vector<team*>::iterator first,
                   std::vector<team*>::iterator last,
@@ -68,10 +71,15 @@ protected:
     std::vector<std::unique_ptr<game>> playedGames;
     std::vector<std::unique_ptr<game>> futureGames;
     std::vector<const game*> allRegularGames;
+    std::vector<std::unique_ptr<game>> playedPostseasonGames;
+    std::vector<const game*> playedPostseasonGamePtrs;
 
     std::vector<std::pair<bool, std::string>> recordLabels;
     unsigned int points;
+    unsigned int preseasonPoints;
+    unsigned int preseasonGamesCount;
     unsigned long long totalRuns;
+    PlayoffStructure playoffStructure;
     std::mt19937 gen;
     LeagueConfig config;
 
@@ -85,6 +93,10 @@ private:
     void processTeam(const std::string& line);
     void processPreseasonGame(const std::string& line);
     void processPostseasonGame(const std::string& line);
+
+    void effectiveTeamStats(const team* t, double& effPf, double& effPa, double& effGp) const;
+    double effectiveLeaguePpg() const;
+    std::vector<double> computeMatchupParams(const team* home, const team* away, bool neutral) const;
 
     unsigned int getTeamTotalPoints(const team* t) const;
     double getTeamPointsPct(const team* t) const;

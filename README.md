@@ -19,6 +19,10 @@ A config-driven Monte Carlo sports season simulator written in C++17. A single u
   - **NHL**: Points% → RW → ROW → Total Wins → official NHL H2H with the odd-game home-drop rule (`head_to_head_nhl`) → GD → GF.
   - **NFL**: Complete 12-step division and wild-card tiebreaker lists (H2H including 3+-team wild-card sweeps, Division%, Common Games% with min-4 wild-card variant, Conference%, SOV, SOS, Combined PF+PA Conference/League Ranks, Net Points in Common/Conf/All, Net Touchdowns) with official `nfl_eliminate_and_restart` semantics and division-first reduction for multi-team wild-card ties.
   - Configurable final fallback (`coin_flip` via seeded RNG or deterministic `alphabetical`).
+- **Config-Driven Postseason & Priors**:
+  - Configurable division/conference/wild-card qualification, first-round byes for non-power-of-2 brackets (e.g., 7-team NFL conferences), reseeding vs. fixed brackets, per-round best-of-N series with home patterns (`2-2-1-1-1`, `HHAAHAH`, etc.), neutral-site championship finals, and playoff-specific OT overrides (never ending in a tie).
+  - Partially played `Postseason` game parsing to advance active playoff series mid-tournament.
+  - Weighted `Preseason` game strength priors (`preseason_weight`) that inform team ratings without affecting regular-season standings.
 - **Deterministic Seeding**: Pass `--seed <n>` for reproducible Monte Carlo runs.
 - **Catch2 Test Suite**: Unit and end-to-end acceptance tests integrated via CMake `CTest`.
 
@@ -133,7 +137,8 @@ Leafs,Avalanche,N
     - `extra_game_columns=finish` (NHL): `Away,Home,AwayPts,HomePts,Finish` where `Finish` is `REG` (default), `OT`, or `SO`.
     - `extra_game_columns=touchdowns` (NFL): `Away,Home,AwayPts,HomePts,AwayTD,HomeTD`.
   - **Neutral-site games**: Append `,N` or `,neutral` to any played or future game line (e.g., `Away,Home,N` or `Away,Home,20,21,2,3,N`) to disable home advantage for that game.
-- **`Preseason`** / **`Postseason`** *(section headers recognized; weighted priors and mid-playoff parsing planned in Milestone 4)*.
+- **`Preseason`** *(optional)*: Played preseason games (`Away,Home,AwayPts,HomePts[,N]`). Blended into team offense/defense and Pythagorean strength via `preseason_weight` (default `0.0`); never counts toward standings or regular-season PPG.
+- **`Postseason`** *(optional)*: Already-played playoff games (`Away,Home,AwayPts,HomePts[,Finish][,N]`). Consumed in order to advance active playoff series when simulating mid-playoffs; when empty, the entire postseason is simulated from regular-season standings.
 
 ---
 
@@ -158,7 +163,7 @@ All keys are case-insensitive, whitespace around `=` is trimmed, and `#` begins 
 | `preset` | `base`, `nfl`, `clubsoccer`, `nhl` | Resets settings to a built-in league preset. |
 | `config` | `<path>` | Loads another `key=value` file (relative paths resolve against the current file's directory). |
 | `extra_game_columns` | `none`, `finish`, `touchdowns` | Positional columns expected after `AwayPts,HomePts` on played games. |
-| `preseason_weight` | float `>= 0` | Strength-prior weight for `Preseason` games (default `0.0`; active in Milestone 4). |
+| `preseason_weight` | float `>= 0` | Strength-prior weight for `Preseason` games (default `0.0`; `0.0` ignores preseason). |
 
 ### Outcome Points & Standings
 Tracked outcome types: `REG_WIN` (`win`/`w`), `REG_LOSS` (`loss`/`l`), `TIE` (`draw`/`t`), `OT_WIN` (`otw`), `OT_LOSS` (`otl`), `SO_WIN` (`sow`), `SO_LOSS` (`sol`).
@@ -180,7 +185,7 @@ Tracked outcome types: `REG_WIN` (`win`/`w`), `REG_LOSS` (`loss`/`l`), `TIE` (`d
 | `derive_touchdowns` | `true\|false` | Derive touchdowns as `floor(points / 7)` under `normal` model (default `true` in `nfl` preset). |
 | `tie_stage.<N>` | `name,h,a,c,WIN_OUT,LOSS_OUT[,counts_goals=bool][,strength_scaled=bool]` | 1-indexed tie-resolution stage run when regulation ends tied. `h`, `a`, `c` are weights for home win, away win, and continuing to the next stage (or ending in a `TIE` after the last stage). When `strength_scaled=true`, `c` remains fixed and `h + a` is split via Log5 team strength adjusted by the stage's `h/a` ratio. |
 | `tie_stages` | `none` | Clears all regular-season tie-resolution stages. |
-| `playoff_tie_stage.<N>` | same as `tie_stage.<N>` | Playoff-specific tie-resolution override (e.g., NHL continuous OT with no shootout; active in Milestone 4). |
+| `playoff_tie_stage.<N>` | same as `tie_stage.<N>` | Playoff-specific tie-resolution override (e.g., NHL continuous OT with no shootout). |
 
 #### Example: NHL Custom Strength-Scaled Overtime & Asymmetric Shootout
 ```ini
@@ -212,8 +217,31 @@ output_position_buckets=true
 | `final_fallback` | `coin_flip`, `alphabetical` | Tiebreaker fallback when all configured rules remain equal. |
 | `output_record_buckets` | `true\|false` | Emit record/points distribution table. |
 | `output_position_buckets` | `true\|false` | Emit league-wide (or per-division) finish-position probability table(s). |
-| `output_playoff_odds` | `true\|false` | Emit playoff berth, seeding, and round-by-round advancement tables (Milestone 4). |
+| `output_playoff_odds` | `true\|false` | Emit playoff seeding and round-by-round advancement + championship tables (auto-enabled when playoffs are enabled). |
 | `output_format` | `csv`, `json` | Output format (`json` in Milestone 5). |
+
+### Postseason / Playoffs
+| Key | Values | Description |
+| :--- | :--- | :--- |
+| `playoffs_enabled` (`playoffs`) | `true\|false` | Enable postseason qualification, bracket simulation, and playoff odds output. |
+| `playoff_qualifiers_per_division` | unsigned int | Top teams qualifying from each division (e.g., `1` for NFL, `3` for NHL; `0` for conference/league-wide seeding). |
+| `playoff_wildcards` | unsigned int | Wild-card teams qualifying per conference (or league-wide if no conferences). |
+| `playoff_teams` | unsigned int | Total qualifiers per conference/league when `playoff_qualifiers_per_division=0`. |
+| `playoff_div_winners_top_seeds` | `true\|false` | Seed division winners ahead of other qualifiers/wild cards (default `true`). |
+| `playoff_reseed` | `true\|false` | Reseed highest vs. lowest remaining seed each round (`true` for NFL, `false` for fixed brackets like NHL/NBA). |
+| `playoff_series_lengths` | comma-separated odd ints | Best-of-N per round (e.g., `1,1,1,1` for NFL, `7,7,7,7` for NHL, `3,5,7,7` for MLB; last value repeats). |
+| `playoff_home_pattern` | `2-2-1-1-1` or `HHAAHAH`/`N` | Default home-advantage sequence (`H`=higher seed hosts, `A`=lower seed hosts, `N`=neutral). |
+| `playoff_home_pattern.<N>` | same as above | 1-indexed per-round home-pattern override. |
+| `playoff_neutral_final` | `true\|false` | Play all games of the final championship round at a neutral site (`true` in `nfl` preset). |
+
+#### Example: NFL Playoffs + Preseason Prior
+```ini
+Settings
+preset=nfl
+sim_model=normal
+preseason_weight=0.25
+playoffs_enabled=true
+```
 
 ---
 
@@ -240,5 +268,5 @@ season-simulator/
 - **Milestone 1 (Complete)**: Catch2 v3 unit & acceptance baseline test suite.
 - **Milestone 2 (Complete)**: RAII core modernization, `LeagueConfig` + zero-dependency `key=value` parser, built-in presets (`base`, `clubsoccer`, `nhl`, `nfl`), staged OT/SO simulation, unified `season-simulator` CLI, and retirement of legacy subclasses.
 - **Milestone 3 (Complete)**: Full composable tiebreaker engine (NHL odd-game home-drop H2H, complete 12-step NFL division & wild-card tiebreakers with `nfl_eliminate_and_restart`), `pythagorean` and `normal` (+ `floor(points / 7)` TDs) regulation models, and Log5/Pythagorean strength-scaled OT/SO weights.
-- **Milestone 4 (Next)**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
-- **Milestone 5**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).
+- **Milestone 4 (Complete)**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
+- **Milestone 5 (Next)**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).

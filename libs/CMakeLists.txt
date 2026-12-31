@@ -4,6 +4,7 @@ add_library(common STATIC
     common/config.h
     common/division.h
     common/game.h
+    common/playoffs.h
     common/simulator.h
     common/team.h
     common/tiebreaker.h
@@ -12,6 +13,7 @@ add_library(common STATIC
     common/src/config.cpp
     common/src/division.cpp
     common/src/game.cpp
+    common/src/playoffs.cpp
     common/src/simulator.cpp
     common/src/team.cpp
     common/src/tiebreaker.cpp

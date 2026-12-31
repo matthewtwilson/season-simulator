@@ -33,6 +33,16 @@ public:
     void initializePositionBuckets(unsigned int sz);
     void incrementPositionBucket(unsigned int pos);
     const std::vector<unsigned int>& getPositionBuckets() const;
+
+    void initializePlayoffBuckets(unsigned int maxSeeds, unsigned int maxRounds);
+    void incrementPlayoffBerth();
+    void incrementSeedBucket(unsigned int seedIndex);
+    void incrementRoundReached(unsigned int roundIndex);
+    void incrementChampionships();
+    unsigned int getPlayoffBerths() const;
+    unsigned int getChampionships() const;
+    const std::vector<unsigned int>& getSeedBuckets() const;
+    const std::vector<unsigned int>& getRoundBuckets() const;
     const std::vector<unsigned int>& getResults() const;
     const std::vector<unsigned int>& getProjectedResults() const;
     virtual void cleanupProjections();
@@ -71,6 +81,10 @@ public:
 protected:
     std::vector<unsigned int> recordBuckets;
     std::vector<unsigned int> positionBuckets;
+    std::vector<unsigned int> seedBuckets;
+    std::vector<unsigned int> roundBuckets;
+    unsigned int playoff_berths;
+    unsigned int championships;
     std::vector<unsigned int> results;
     std::vector<unsigned int> projected_results;
 

@@ -136,5 +136,33 @@ TEST_CASE("LeagueConfig parses key=value lines, comments, stages, and external f
         CHECK_THROWS_AS(cfg.applySettingLine("points.invalid=2"), std::invalid_argument);
         CHECK_THROWS_AS(cfg.applySettingLine("points.reg_win=-1"), std::invalid_argument);
         CHECK_THROWS_AS(cfg.applySettingsFile("nonexistent_config_file_xyz.cfg"), std::runtime_error);
+        CHECK_THROWS_AS(cfg.applySettingLine("playoff_series_lengths=2,4"), std::invalid_argument);
+        CHECK_THROWS_AS(cfg.applySettingLine("playoff_home_pattern.0=H"), std::invalid_argument);
+        CHECK_THROWS_AS(cfg.applySettingLine("playoff_home_pattern=XYZ"), std::invalid_argument);
+    }
+
+    SECTION("Playoff configuration keys parse cleanly") {
+        std::istringstream ss(
+            "preset=nfl\n"
+            "playoffs_enabled=true\n"
+            "playoff_qualifiers_per_division=1\n"
+            "playoff_wildcards=3\n"
+            "playoff_reseed=true\n"
+            "playoff_series_lengths=1,1,1,1\n"
+            "playoff_home_pattern=2-2-1-1-1\n"
+            "playoff_home_pattern.1=H\n"
+            "playoff_neutral_final=true\n"
+        );
+        LeagueConfig cfg;
+        cfg.applySettingsStream(ss);
+        CHECK(cfg.playoffs.enabled == true);
+        CHECK(cfg.outputPlayoffOdds == true);
+        CHECK(cfg.playoffs.qualifiersPerDivision == 1);
+        CHECK(cfg.playoffs.wildcardsPerConference == 3);
+        CHECK(cfg.playoffs.reseedEachRound == true);
+        CHECK(cfg.playoffs.seriesLengths == std::vector<unsigned int>{1, 1, 1, 1});
+        CHECK(cfg.playoffs.defaultHomePattern == "HHAAHAH");
+        CHECK(cfg.playoffs.roundHomePatterns[0] == "H");
+        CHECK(cfg.playoffs.neutralFinal == true);
     }
 }

@@ -19,6 +19,7 @@ add_executable(unit_tests
     unit/test_config.cpp
     unit/test_division_conference.cpp
     unit/test_game.cpp
+    unit/test_playoffs.cpp
     unit/test_simulator.cpp
     unit/test_team.cpp
     unit/test_tiebreaker.cpp
@@ -37,6 +38,7 @@ add_executable(acceptance_tests
     acceptance/test_clubsoccer_acceptance.cpp
     acceptance/test_nfl_acceptance.cpp
     acceptance/test_nhl_acceptance.cpp
+    acceptance/test_playoffs_acceptance.cpp
 )
 target_link_libraries(acceptance_tests PRIVATE
     common
