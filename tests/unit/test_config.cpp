@@ -103,6 +103,12 @@ TEST_CASE("LeagueConfig parses key=value lines, comments, stages, and external f
         CHECK(cfg.outputPositionBuckets == false);
         REQUIRE(cfg.tiebreakers.size() == 5);
         CHECK(cfg.tiebreakers[0] == TiebreakerRule::RegulationWins);
+
+        CHECK(parseTiebreakerRule("points_against") == TiebreakerRule::GoalsAgainst);
+        CHECK(parseTiebreakerRule("pa") == TiebreakerRule::GoalsAgainst);
+        CHECK(parseTiebreakerRule("goals_against") == TiebreakerRule::GoalsAgainst);
+        CHECK(parseTiebreakerRule("ga") == TiebreakerRule::GoalsAgainst);
+        CHECK(parseTiebreakerRule("fewest_points_allowed") == TiebreakerRule::GoalsAgainst);
     }
 
     SECTION("External config file loaded via config= directive") {

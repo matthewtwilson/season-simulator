@@ -72,6 +72,7 @@ enum class TiebreakerRule {
     NetTouchdowns,
     GoalDiff,
     GoalsFor,
+    GoalsAgainst,
     Shutouts,
     GdPlusShutouts
 };

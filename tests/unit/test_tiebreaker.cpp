@@ -412,3 +412,32 @@ TEST_CASE("CoinFlip final fallback splits complete ties stochastically and deter
     CHECK(alphaFirst > 60);
     CHECK(alphaFirst < 140);
 }
+
+TEST_CASE("points_against tiebreaker favors fewest points allowed then falls through to points_for", "[unit][tiebreaker]") {
+    LeagueFixture f;
+    auto* a = f.addTeam("TightDef");
+    auto* b = f.addTeam("HighScore");
+    auto* c = f.addTeam("SameDefLowOff");
+    auto* opp = f.addTeam("Opp");
+
+    // All three win 1 game:
+    // TightDef wins 30-20 (PA=20, PF=30) -> 1st (fewest PA, even though HighScore has better net points +20!)
+    // SameDefLowOff wins 25-20 (PA=20, PF=25) -> 2nd (tied PA=20 with TightDef, loses on PF 25 < 30)
+    // HighScore wins 50-30 (PA=30, PF=50) -> 3rd (PA=30 > 20)
+    f.addPlayedGame(opp, a, 20, 30);
+    f.addPlayedGame(opp, c, 20, 25);
+    f.addPlayedGame(opp, b, 30, 50);
+
+    LeagueConfig cfg = LeagueConfig::makePreset("base");
+    cfg.tiebreakers = {TiebreakerRule::GoalsAgainst, TiebreakerRule::GoalsFor};
+    cfg.finalFallback = FinalFallback::Alphabetical;
+
+    std::vector<team*> tied = {b, c, a};
+    TiebreakerContext ctx{cfg, f.allTeams, f.allGames, f.gen};
+    breakTies(tied.begin(), tied.end(), ctx, false);
+
+    REQUIRE(tied.size() == 3);
+    CHECK(tied[0] == a);
+    CHECK(tied[1] == c);
+    CHECK(tied[2] == b);
+}

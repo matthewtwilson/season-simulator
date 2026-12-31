@@ -237,6 +237,9 @@ TiebreakerRule parseTiebreakerRule(const std::string& token) {
     if (v == "net_touchdowns" || v == "net_td" || v == "td_diff") return TiebreakerRule::NetTouchdowns;
     if (v == "goal_diff" || v == "gd") return TiebreakerRule::GoalDiff;
     if (v == "goals_for" || v == "gf" || v == "points_for" || v == "pf") return TiebreakerRule::GoalsFor;
+    if (v == "goals_against" || v == "ga" || v == "points_against" || v == "pa" || v == "fewest_points_allowed") {
+        return TiebreakerRule::GoalsAgainst;
+    }
     if (v == "shutouts" || v == "so") return TiebreakerRule::Shutouts;
     if (v == "gd_plus_shutouts") return TiebreakerRule::GdPlusShutouts;
     throw std::invalid_argument("Unknown tiebreaker rule: " + token);

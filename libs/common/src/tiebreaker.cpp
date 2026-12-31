@@ -503,6 +503,14 @@ std::optional<std::unordered_map<const team*, double>> evaluateRule(
         return scores;
     }
 
+    case TiebreakerRule::GoalsAgainst: {
+        // Fewer points/goals allowed is better -> negate so higher score wins
+        for (const auto* t : candidates) {
+            scores[t] = -static_cast<double>(t->getPointsAgainst() + t->getProjectedPointsAgainst());
+        }
+        return scores;
+    }
+
     case TiebreakerRule::NetTouchdowns: {
         for (const auto* t : candidates) {
             const int diff = static_cast<int>(t->getTouchdownsFor() + t->getProjectedTouchdownsFor()) -
