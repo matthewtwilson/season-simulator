@@ -23,7 +23,8 @@ A config-driven Monte Carlo sports season simulator written in C++17. A single u
   - Configurable division/conference/wild-card qualification, first-round byes for non-power-of-2 brackets (e.g., 7-team NFL conferences), reseeding vs. fixed brackets, per-round best-of-N series with home patterns (`2-2-1-1-1`, `HHAAHAH`, etc.), neutral-site championship finals, and playoff-specific OT overrides (never ending in a tie).
   - Partially played `Postseason` game parsing to advance active playoff series mid-tournament.
   - Weighted `Preseason` game strength priors (`preseason_weight`) that inform team ratings without affecting regular-season standings.
-- **Deterministic Seeding**: Pass `--seed <n>` for reproducible Monte Carlo runs.
+- **Deterministic Seeding & Multi-Threading**: Pass `--seed <n>` and `--threads <N>` for lock-free parallel Monte Carlo runs with deterministic per-worker derived seeds.
+- **CSV & Structured JSON Output**: Emit CSV tables or a single RFC-8259 JSON document (`--format json`) to `stdout` or `--output <file>`.
 - **Catch2 Test Suite**: Unit and end-to-end acceptance tests integrated via CMake `CTest`.
 
 ---
@@ -65,9 +66,9 @@ season-simulator <schedule.txt> <runs> [--preset <name>] [--config <file>] [--se
 | `<runs>` | Number of Monte Carlo simulation runs (`>= 1`). |
 | `--preset <name>` | Apply a built-in league preset (`base`, `clubsoccer`, `nhl`, `nfl`). |
 | `--config <file>` | Load an external `key=value` configuration file. |
-| `--seed <n>` | Seed the PRNG (`std::mt19937`) for reproducible output. |
-| `--threads <N>` | Number of worker threads (`>= 1`; multi-threaded execution planned in Milestone 5). |
-| `--format csv\|json` | Output format (`csv` active; `json` planned in Milestone 5). |
+| `--seed <n>` | Seed the PRNG (`std::mt19937`) for reproducible output (deterministic across both single- and multi-threaded runs). |
+| `--threads <N>` | Number of worker threads (`>= 1`) for parallel Monte Carlo execution. |
+| `--format csv\|json` | Output format: `csv` tables (default) or a single structured `json` document. |
 | `--output <file>` | Write simulation output to `<file>` instead of `stdout`. |
 | `-h`, `--help` | Print usage and exit. |
 
@@ -91,6 +92,9 @@ season-simulator sample_clubsoccer.txt 10000 --preset clubsoccer --seed 42
 
 # NHL schedule with external config override written to a file
 season-simulator nhl_schedule.txt 10000 --config custom_nhl.cfg --seed 42 --output results.csv
+
+# Multi-threaded JSON output
+season-simulator sample_clubsoccer.txt 100000 --preset clubsoccer --threads 4 --format json --seed 42 --output results.json
 ```
 
 ---
@@ -218,7 +222,8 @@ output_position_buckets=true
 | `output_record_buckets` | `true\|false` | Emit record/points distribution table. |
 | `output_position_buckets` | `true\|false` | Emit league-wide (or per-division) finish-position probability table(s). |
 | `output_playoff_odds` | `true\|false` | Emit playoff seeding and round-by-round advancement + championship tables (auto-enabled when playoffs are enabled). |
-| `output_format` | `csv`, `json` | Output format (`json` in Milestone 5). |
+| `output_format` | `csv`, `json` | Output format (`csv` tables or structured `json` document). |
+| `threads` | unsigned int `>= 1` | Number of worker threads for parallel Monte Carlo execution (default `1`). |
 
 ### Postseason / Playoffs
 | Key | Values | Description |
@@ -269,4 +274,4 @@ season-simulator/
 - **Milestone 2 (Complete)**: RAII core modernization, `LeagueConfig` + zero-dependency `key=value` parser, built-in presets (`base`, `clubsoccer`, `nhl`, `nfl`), staged OT/SO simulation, unified `season-simulator` CLI, and retirement of legacy subclasses.
 - **Milestone 3 (Complete)**: Full composable tiebreaker engine (NHL odd-game home-drop H2H, complete 12-step NFL division & wild-card tiebreakers with `nfl_eliminate_and_restart`), `pythagorean` and `normal` (+ `floor(points / 7)` TDs) regulation models, and Log5/Pythagorean strength-scaled OT/SO weights.
 - **Milestone 4 (Complete)**: Config-driven postseason engine (division/conference/wild-card qualification, first-round byes, reseeding, per-round best-of-N series with home patterns & neutral-site finals, playoff OT overrides), partially played `Postseason` parsing, and weighted `Preseason` strength priors.
-- **Milestone 5 (Next)**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).
+- **Milestone 5 (Complete)**: Structured JSON output (`--format json`) and deterministic multi-threaded Monte Carlo execution (`--threads <N>`).

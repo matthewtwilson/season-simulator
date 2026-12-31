@@ -66,7 +66,11 @@ int main(int argc, char* argv[])
         league.processAndRun(opts.runs);
 
         std::time(&endtime);
-        std::cout << "Ran in " << (endtime - starttime) << " seconds\n";
+        if (league.getConfig().outputFormat == SIMULATOR::OutputFormat::Json) {
+            std::cerr << "Ran in " << (endtime - starttime) << " seconds\n";
+        } else {
+            std::cout << "Ran in " << (endtime - starttime) << " seconds\n";
+        }
     } catch (const std::exception& ex) {
         restoreCout();
         std::cerr << "Error: " << ex.what() << std::endl;

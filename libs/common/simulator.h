@@ -28,6 +28,8 @@ public:
 
     void processAndRun(unsigned long long runs);
     void seed(unsigned int s);
+    void setThreads(unsigned int numThreads);
+    unsigned int getThreads() const;
     const LeagueConfig& getConfig() const;
 
     double computeTeamStrength(const team* t) const;
@@ -58,7 +60,10 @@ protected:
                   std::vector<team*>::iterator last,
                   bool isWildcard = false);
     void simulateFutureGames(unsigned long long runs);
+    void runSimulationLoop(unsigned long long runs, bool reportProgress);
     void output();
+    void outputCsv();
+    void outputJson();
 
     team* getTeam(const std::string& name) const;
     division* getDivision(const std::string& name) const;
@@ -97,6 +102,7 @@ private:
     void effectiveTeamStats(const team* t, double& effPf, double& effPa, double& effGp) const;
     double effectiveLeaguePpg() const;
     std::vector<double> computeMatchupParams(const team* home, const team* away, bool neutral) const;
+    std::unique_ptr<simulator> cloneForWorker(std::istream& dummyStream, unsigned int workerSeed) const;
 
     unsigned int getTeamTotalPoints(const team* t) const;
     double getTeamPointsPct(const team* t) const;
@@ -105,6 +111,7 @@ private:
     std::vector<std::string> cliOverrideLines;
     std::string scheduleBaseDir;
     bool cliOverridesApplied;
+    unsigned int seasonLengthCached;
 };
 
 } // namespace SIMULATOR

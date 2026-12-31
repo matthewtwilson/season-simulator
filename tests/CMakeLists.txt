@@ -36,6 +36,7 @@ catch_discover_tests(unit_tests
 add_executable(acceptance_tests
     acceptance/test_base_acceptance.cpp
     acceptance/test_clubsoccer_acceptance.cpp
+    acceptance/test_json_and_threads_acceptance.cpp
     acceptance/test_nfl_acceptance.cpp
     acceptance/test_nhl_acceptance.cpp
     acceptance/test_playoffs_acceptance.cpp

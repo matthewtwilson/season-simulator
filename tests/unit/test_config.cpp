@@ -145,6 +145,16 @@ TEST_CASE("LeagueConfig parses key=value lines, comments, stages, and external f
         CHECK_THROWS_AS(cfg.applySettingLine("playoff_series_lengths=2,4"), std::invalid_argument);
         CHECK_THROWS_AS(cfg.applySettingLine("playoff_home_pattern.0=H"), std::invalid_argument);
         CHECK_THROWS_AS(cfg.applySettingLine("playoff_home_pattern=XYZ"), std::invalid_argument);
+        CHECK_THROWS_AS(cfg.applySettingLine("threads=0"), std::invalid_argument);
+        CHECK_THROWS_AS(cfg.applySettingLine("threads=-2"), std::invalid_argument);
+    }
+
+    SECTION("Threads and output_format keys parse cleanly") {
+        LeagueConfig cfg;
+        cfg.applySettingLine("threads=4");
+        cfg.applySettingLine("output_format=json");
+        CHECK(cfg.threads == 4u);
+        CHECK(cfg.outputFormat == OutputFormat::Json);
     }
 
     SECTION("Playoff configuration keys parse cleanly") {

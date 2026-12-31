@@ -60,10 +60,11 @@ TEST_CASE("parseCliArgs handles nominal and optional flags", "[unit][cli]") {
         CHECK(*opts.outputFile == "out.json");
 
         auto overrides = opts.buildOverrideLines();
-        REQUIRE(overrides.size() == 3);
+        REQUIRE(overrides.size() == 4);
         CHECK(overrides[0] == "preset=nhl");
         CHECK(overrides[1] == "config=override.cfg");
         CHECK(overrides[2] == "output_format=json");
+        CHECK(overrides[3] == "threads=4");
     }
 
     SECTION("Help flag returns immediately") {

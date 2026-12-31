@@ -216,3 +216,49 @@ TEST_CASE("team tracks typed outcomes, touchdowns, and manual rating", "[unit][t
     CHECK(t.getProjectedOutcomeCount(SIMULATOR::Outcome::OtWin) == 0);
     CHECK(t.getOutcomeCount(SIMULATOR::Outcome::RegWin) == 1);
 }
+
+TEST_CASE("team copyRealStateFrom and mergeAccumulatedBucketsFrom preserve and sum stats", "[unit][team]") {
+    team orig("Blues");
+    orig.addGame(4, 1);
+    orig.addPreseasonGame(3, 2);
+    orig.addOutcome(SIMULATOR::Outcome::RegWin);
+    orig.addTouchdowns(2, 1);
+    orig.setManualRating(0.62);
+    orig.initializeRecordBuckets(4);
+    orig.initializePositionBuckets(3);
+    orig.initializePlayoffBuckets(2, 2);
+
+    team w1("Blues");
+    w1.copyRealStateFrom(orig);
+    CHECK(w1.getPointsFor() == 4);
+    CHECK(w1.getPreseasonPointsFor() == 3);
+    CHECK(w1.getOutcomeCount(SIMULATOR::Outcome::RegWin) == 1);
+    CHECK(w1.getTouchdownsFor() == 2);
+    REQUIRE(w1.getManualRating().has_value());
+    CHECK(*w1.getManualRating() == 0.62);
+
+    w1.incrementRecordBucket(2);
+    w1.incrementPositionBucket(0);
+    w1.incrementPlayoffBerth();
+    w1.incrementSeedBucket(0);
+    w1.incrementRoundReached(1);
+    w1.incrementChampionships();
+
+    team w2("Blues");
+    w2.copyRealStateFrom(orig);
+    w2.incrementRecordBucket(2);
+    w2.incrementRecordBucket(3);
+    w2.incrementPositionBucket(1);
+    w2.incrementPlayoffBerth();
+    w2.incrementSeedBucket(1);
+
+    orig.mergeAccumulatedBucketsFrom(w1);
+    orig.mergeAccumulatedBucketsFrom(w2);
+
+    CHECK(orig.getRecordBuckets() == std::vector<unsigned int>{0, 0, 2, 1});
+    CHECK(orig.getPositionBuckets() == std::vector<unsigned int>{1, 1, 0});
+    CHECK(orig.getPlayoffBerths() == 2);
+    CHECK(orig.getChampionships() == 1);
+    CHECK(orig.getSeedBuckets() == std::vector<unsigned int>{1, 1});
+    CHECK(orig.getRoundBuckets() == std::vector<unsigned int>{0, 1});
+}

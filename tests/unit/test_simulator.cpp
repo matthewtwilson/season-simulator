@@ -578,3 +578,82 @@ TEST_CASE("Pythagorean, Normal+TD, and strength-scaled OT/SO models behave as sp
         CHECK(winsWithPre > 360);
     }
 }
+
+TEST_CASE("Multi-threaded simulation is deterministic and conserves all run counts", "[unit][simulator][threads]") {
+    const std::string input =
+        "Settings\n"
+        "preset=clubsoccer\n"
+        "playoffs_enabled=true\n"
+        "playoff_teams=2\n"
+        "playoff_series_lengths=1\n"
+        "\n"
+        "Teams\n"
+        "Alpha\n"
+        "Beta\n"
+        "Gamma\n"
+        "Delta\n"
+        "\n"
+        "Season\n"
+        "Beta,Alpha,1,2\n"
+        "Delta,Gamma,0,1\n"
+        "Alpha,Gamma\n"
+        "Beta,Delta\n"
+        "Alpha,Delta\n"
+        "Beta,Gamma\n";
+
+    SECTION("Same seed and threads produces byte-identical output even when runs not divisible by threads") {
+        auto r1 = runSeededPreset(input, "base", 103, 555u, {"threads=4"});
+        auto r2 = runSeededPreset(input, "base", 103, 555u, {"threads=4"});
+        CHECK(r1.out == r2.out);
+
+        // Verify bucket sums equal 103 for all 4 teams
+        auto lines = test_support::splitLines(r1.out);
+        bool inRecord = false;
+        int checked = 0;
+        for (const auto& l : lines) {
+            if (!inRecord && l.rfind("Team,", 0) == 0) {
+                inRecord = true;
+                continue;
+            }
+            if (inRecord) {
+                if (l.empty()) break;
+                std::istringstream is(l);
+                std::string cell;
+                std::getline(is, cell, ','); // team name
+                int sum = 0;
+                while (std::getline(is, cell, ',')) {
+                    if (!cell.empty()) sum += std::stoi(cell);
+                }
+                CHECK(sum == 103);
+                ++checked;
+            }
+        }
+        CHECK(checked == 4);
+    }
+
+    SECTION("Boundary case: threads > runs runs safely and conserves exact runs") {
+        auto r = runSeededPreset(input, "base", 3, 77u, {"threads=8"});
+        CHECK(r.out.find("Total League Games: 6") != std::string::npos);
+        CHECK(r.out.find("Playoff Odds") != std::string::npos);
+    }
+}
+
+TEST_CASE("JSON output escapes special characters and omits CSV header lines", "[unit][simulator][json]") {
+    const std::string input =
+        "Settings\n"
+        "preset=base\n"
+        "output_format=json\n"
+        "\n"
+        "Teams\n"
+        "St. \"Louis\" \\ Blues\n"
+        "Hawks\n"
+        "\n"
+        "Season\n"
+        "Hawks,St. \"Louis\" \\ Blues,1,3\n";
+
+    auto res = runSeededPreset(input, "base", 5, 1u);
+    CHECK(res.out.find("PPG:") == std::string::npos);
+    CHECK(res.out.find("\"summary\"") != std::string::npos);
+    CHECK(res.out.find("St. \\\"Louis\\\" \\\\ Blues") != std::string::npos);
+    CHECK(res.out.find("\"runs\": 5") != std::string::npos);
+}

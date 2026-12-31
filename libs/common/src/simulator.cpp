@@ -9,11 +9,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
+#include <unordered_map>
 
 namespace SIMULATOR {
 
@@ -69,6 +72,34 @@ bool spansMultipleDivisions(std::vector<team*>::const_iterator first,
     return false;
 }
 
+std::string jsonEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 2);
+    out.push_back('"');
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(c));
+                out += buf;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+            break;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
 } // namespace
 
 simulator::simulator(std::istream& infile)
@@ -90,6 +121,7 @@ simulator::simulator(std::istream& infile,
     , cliOverrideLines(std::move(overrides))
     , scheduleBaseDir(std::move(baseDir))
     , cliOverridesApplied(false)
+    , seasonLengthCached(0)
 {
 }
 
@@ -97,6 +129,14 @@ simulator::~simulator() = default;
 
 void simulator::seed(unsigned int s) {
     gen.seed(s);
+}
+
+void simulator::setThreads(unsigned int numThreads) {
+    config.threads = std::max(1u, numThreads);
+}
+
+unsigned int simulator::getThreads() const {
+    return config.threads;
 }
 
 const LeagueConfig& simulator::getConfig() const {
@@ -331,27 +371,31 @@ void simulator::runSimulation(unsigned long long runs) {
     const double ppg = playedGames.empty()
         ? 0.0
         : static_cast<double>(points) / static_cast<double>(playedGames.size());
-    std::cout << "PPG: " << ppg << std::endl;
-    std::cout << "Total League Games: " << playedGames.size() + futureGames.size() << std::endl;
-    std::cout << "League Games Played: " << playedGames.size() << std::endl;
-    std::cout << "Teams: " << teams.size() << std::endl;
 
     unsigned int seasonLength = 0;
     if (!teams.empty()) {
         seasonLength = static_cast<unsigned int>(
             ((2 * (playedGames.size() + futureGames.size())) + teams.size() - 1) / teams.size());
     }
-    std::cout << "Team Season Length: " << seasonLength << std::endl;
+    seasonLengthCached = seasonLength;
 
-    std::cout << "Team Name,PFPG,PAPG" << std::endl;
-    for (const auto* t : teams) {
-        std::cout
-            << t->getName()
-            << ","
-            << static_cast<double>(t->getPointsFor()) / std::max(1u, t->getGamesPlayed())
-            << ","
-            << static_cast<double>(t->getPointsAgainst()) / std::max(1u, t->getGamesPlayed())
-            << std::endl;
+    if (config.outputFormat == OutputFormat::Csv) {
+        std::cout << "PPG: " << ppg << std::endl;
+        std::cout << "Total League Games: " << playedGames.size() + futureGames.size() << std::endl;
+        std::cout << "League Games Played: " << playedGames.size() << std::endl;
+        std::cout << "Teams: " << teams.size() << std::endl;
+        std::cout << "Team Season Length: " << seasonLength << std::endl;
+
+        std::cout << "Team Name,PFPG,PAPG" << std::endl;
+        for (const auto* t : teams) {
+            std::cout
+                << t->getName()
+                << ","
+                << static_cast<double>(t->getPointsFor()) / std::max(1u, t->getGamesPlayed())
+                << ","
+                << static_cast<double>(t->getPointsAgainst()) / std::max(1u, t->getGamesPlayed())
+                << std::endl;
+        }
     }
 
     initializeRecordLabels(seasonLength);
@@ -945,31 +989,88 @@ void simulator::simulateOneFutureGame(game* g) {
     }
 }
 
-void simulator::simulateFutureGames(unsigned long long runs) {
-    totalRuns = runs;
+std::unique_ptr<simulator> simulator::cloneForWorker(std::istream& dummyStream, unsigned int workerSeed) const {
+    auto worker = std::make_unique<simulator>(dummyStream, config);
+    worker->cliOverridesApplied = true;
+    worker->points = points;
+    worker->preseasonPoints = preseasonPoints;
+    worker->preseasonGamesCount = preseasonGamesCount;
+    worker->seasonLengthCached = seasonLengthCached;
+    worker->recordLabels = recordLabels;
+    worker->playoffStructure = playoffStructure;
+    worker->seed(workerSeed);
 
-    if (config.outputPositionBuckets) {
-        if (divisions.empty()) {
-            for (auto* t : teams) {
-                t->initializePositionBuckets(static_cast<unsigned int>(teams.size()));
+    std::unordered_map<const conference*, conference*> confMap;
+    for (const auto& c : conferences) {
+        conference* cloned = worker->createConference(c->getName());
+        confMap[c.get()] = cloned;
+    }
+
+    std::unordered_map<const division*, division*> divMap;
+    for (const auto& d : divisions) {
+        division* cloned = worker->createDivision(d->getName());
+        divMap[d.get()] = cloned;
+        if (d->getConference()) {
+            auto it = confMap.find(d->getConference());
+            if (it != confMap.end()) {
+                it->second->addDivision(cloned);
             }
+        }
+    }
+
+    std::unordered_map<const team*, team*> teamMap;
+    for (const auto& t : teamStorage) {
+        team* cloned = worker->createTeam(t->getName());
+        cloned->copyRealStateFrom(*t);
+        teamMap[t.get()] = cloned;
+        if (t->getDivision()) {
+            auto it = divMap.find(t->getDivision());
+            if (it != divMap.end()) {
+                it->second->addTeam(cloned);
+            }
+        } else if (t->getConference()) {
+            auto it = confMap.find(t->getConference());
+            if (it != confMap.end()) {
+                cloned->setConference(it->second);
+            }
+        }
+    }
+
+    auto cloneGame = [&](const game* src) {
+        team* h = teamMap[src->getHome()];
+        team* a = teamMap[src->getAway()];
+        auto g = std::make_unique<game>(h, a, src->getHomePoints(), src->getAwayPoints(), false);
+        g->setPlayed(src->isPlayed());
+        g->setNeutralSite(src->isNeutralSite());
+        g->setFinishType(src->getFinishType());
+        g->setTouchdowns(src->getHomeTouchdowns(), src->getAwayTouchdowns());
+        g->setOutcomes(src->getHomeOutcome(), src->getAwayOutcome());
+        g->setProbability(src->getProbability());
+        g->setSeasonType(src->getSeasonType());
+        return g;
+    };
+
+    for (const auto* g : allRegularGames) {
+        auto cloned = cloneGame(g);
+        worker->allRegularGames.push_back(cloned.get());
+        if (g->isPlayed()) {
+            worker->playedGames.push_back(std::move(cloned));
         } else {
-            for (const auto& d : divisions) {
-                auto divTeams = d->getDivisionTeams();
-                for (auto* t : divTeams) {
-                    t->initializePositionBuckets(static_cast<unsigned int>(divTeams.size()));
-                }
-            }
+            worker->futureGames.push_back(std::move(cloned));
         }
     }
 
-    playoffStructure = computePlayoffStructure(config, teams, conferences, divisions);
-    const bool runPlayoffs = config.playoffs.enabled && playoffStructure.maxSeedsPerBracket > 0;
-    if (runPlayoffs) {
-        for (auto* t : teams) {
-            t->initializePlayoffBuckets(playoffStructure.maxSeedsPerBracket, playoffStructure.totalRounds);
-        }
+    for (const auto* g : playedPostseasonGamePtrs) {
+        auto cloned = cloneGame(g);
+        worker->playedPostseasonGamePtrs.push_back(cloned.get());
+        worker->playedPostseasonGames.push_back(std::move(cloned));
     }
+
+    return worker;
+}
+
+void simulator::runSimulationLoop(unsigned long long runs, bool reportProgress) {
+    const bool runPlayoffs = config.playoffs.enabled && playoffStructure.maxSeedsPerBracket > 0;
 
     auto checkpoint = runs / 20;
     if (checkpoint < 1) checkpoint = 1;
@@ -980,7 +1081,7 @@ void simulator::simulateFutureGames(unsigned long long runs) {
     }
 
     for (unsigned long long run = 0; run < runs; ++run) {
-        if (run % checkpoint == 0) {
+        if (reportProgress && run % checkpoint == 0) {
             std::cerr << run << " runs complete in "
                       << static_cast<double>(std::clock() - startTime) / static_cast<double>(CLOCKS_PER_SEC)
                       << "seconds." << std::endl;
@@ -1017,6 +1118,105 @@ void simulator::simulateFutureGames(unsigned long long runs) {
             simulatePostseason(pctx, playoffStructure);
         }
     }
+}
+
+void simulator::simulateFutureGames(unsigned long long runs) {
+    totalRuns = runs;
+
+    if (config.outputPositionBuckets) {
+        if (divisions.empty()) {
+            for (auto* t : teams) {
+                t->initializePositionBuckets(static_cast<unsigned int>(teams.size()));
+            }
+        } else {
+            for (const auto& d : divisions) {
+                auto divTeams = d->getDivisionTeams();
+                for (auto* t : divTeams) {
+                    t->initializePositionBuckets(static_cast<unsigned int>(divTeams.size()));
+                }
+            }
+        }
+    }
+
+    playoffStructure = computePlayoffStructure(config, teams, conferences, divisions);
+    const bool runPlayoffs = config.playoffs.enabled && playoffStructure.maxSeedsPerBracket > 0;
+    if (runPlayoffs) {
+        for (auto* t : teams) {
+            t->initializePlayoffBuckets(playoffStructure.maxSeedsPerBracket, playoffStructure.totalRounds);
+        }
+    }
+
+    if (config.threads <= 1 || runs <= 1) {
+        runSimulationLoop(runs, true);
+        return;
+    }
+
+    const std::size_t numWorkers = static_cast<std::size_t>(
+        std::min<unsigned long long>(config.threads, runs));
+
+    // Derive deterministic per-worker seeds from parent PRNG before spawning threads
+    std::vector<unsigned int> workerSeeds(numWorkers);
+    for (std::size_t w = 0; w < numWorkers; ++w) {
+        workerSeeds[w] = gen();
+    }
+
+    std::vector<std::istringstream> dummyStreams(numWorkers);
+    std::vector<std::unique_ptr<simulator>> workers;
+    workers.reserve(numWorkers);
+    for (std::size_t w = 0; w < numWorkers; ++w) {
+        workers.push_back(cloneForWorker(dummyStreams[w], workerSeeds[w]));
+    }
+
+    const unsigned long long baseRuns = runs / numWorkers;
+    const unsigned long long remainder = runs % numWorkers;
+
+    std::vector<std::thread> pool;
+    pool.reserve(numWorkers);
+    for (std::size_t w = 0; w < numWorkers; ++w) {
+        const unsigned long long wRuns = baseRuns + (w < remainder ? 1ULL : 0ULL);
+        pool.emplace_back([&, w, wRuns]() {
+            workers[w]->runSimulationLoop(wRuns, false);
+        });
+    }
+
+    for (auto& th : pool) {
+        th.join();
+    }
+
+    for (auto& r : recordLabels) {
+        r.first = false;
+    }
+
+    for (std::size_t w = 0; w < numWorkers; ++w) {
+        const auto& worker = workers[w];
+        for (std::size_t i = 0; i < teamStorage.size(); ++i) {
+            teamStorage[i]->mergeAccumulatedBucketsFrom(*worker->teamStorage[i]);
+        }
+        const std::size_t lblSz = std::min(recordLabels.size(), worker->recordLabels.size());
+        for (std::size_t b = 0; b < lblSz; ++b) {
+            if (worker->recordLabels[b].first) {
+                recordLabels[b].first = true;
+            }
+        }
+    }
+
+    // Deterministically order parent teams by expected record bucket descending, then name ascending
+    auto expectedBucket = [](const team* t) -> double {
+        const auto& rb = t->getRecordBuckets();
+        double weighted = 0.0;
+        double count = 0.0;
+        for (std::size_t i = 0; i < rb.size(); ++i) {
+            weighted += static_cast<double>(i) * static_cast<double>(rb[i]);
+            count += static_cast<double>(rb[i]);
+        }
+        return (count > 0.0) ? (weighted / count) : 0.0;
+    };
+    std::sort(teams.begin(), teams.end(), [&](const team* a, const team* b) {
+        const double ea = expectedBucket(a);
+        const double eb = expectedBucket(b);
+        if (std::abs(ea - eb) > 1e-12) return ea > eb;
+        return a->getName() < b->getName();
+    });
 }
 
 void simulator::breakTie(std::vector<team*>::iterator first,
@@ -1097,6 +1297,155 @@ void simulator::sortTeams() {
 }
 
 void simulator::output() {
+    if (config.outputFormat == OutputFormat::Json) {
+        outputJson();
+    } else {
+        outputCsv();
+    }
+}
+
+void simulator::outputJson() {
+    const auto savedFlags = std::cout.flags();
+    const auto savedPrec = std::cout.precision();
+
+    auto pctValue = [this](unsigned int count) -> double {
+        return (totalRuns > 0)
+            ? (static_cast<double>(count) * 100.0 / static_cast<double>(totalRuns))
+            : 0.0;
+    };
+
+    const double ppg = playedGames.empty()
+        ? 0.0
+        : static_cast<double>(points) / static_cast<double>(playedGames.size());
+
+    std::cout << "{\n";
+    std::cout << "  \"summary\": {\n";
+    std::cout << "    \"preset\": " << jsonEscape(config.presetName) << ",\n";
+    std::cout << "    \"runs\": " << totalRuns << ",\n";
+    std::cout << "    \"threads\": " << config.threads << ",\n";
+    std::cout << "    \"ppg\": " << std::fixed << std::setprecision(4) << ppg << ",\n";
+    std::cout << "    \"total_league_games\": " << (playedGames.size() + futureGames.size()) << ",\n";
+    std::cout << "    \"league_games_played\": " << playedGames.size() << ",\n";
+    std::cout << "    \"team_count\": " << teams.size() << ",\n";
+    std::cout << "    \"team_season_length\": " << seasonLengthCached << "\n";
+    std::cout << "  },\n";
+
+    if (!conferences.empty()) {
+        std::cout << "  \"conferences\": [\n";
+        for (std::size_t ci = 0; ci < conferences.size(); ++ci) {
+            const auto& c = conferences[ci];
+            std::cout << "    {\"name\": " << jsonEscape(c->getName()) << ", \"divisions\": [";
+            const auto& cDivs = c->getDivisions();
+            for (std::size_t di = 0; di < cDivs.size(); ++di) {
+                if (di > 0) std::cout << ", ";
+                std::cout << jsonEscape(cDivs[di]->getName());
+            }
+            std::cout << "]}" << (ci + 1 < conferences.size() ? "," : "") << "\n";
+        }
+        std::cout << "  ],\n";
+    }
+
+    if (!divisions.empty()) {
+        std::cout << "  \"divisions\": [\n";
+        for (std::size_t di = 0; di < divisions.size(); ++di) {
+            const auto& d = divisions[di];
+            std::cout << "    {\"name\": " << jsonEscape(d->getName()) << ", \"conference\": ";
+            if (d->getConference()) std::cout << jsonEscape(d->getConference()->getName());
+            else std::cout << "null";
+            std::cout << ", \"teams\": [";
+            const auto dTeams = d->getDivisionTeams();
+            for (std::size_t ti = 0; ti < dTeams.size(); ++ti) {
+                if (ti > 0) std::cout << ", ";
+                std::cout << jsonEscape(dTeams[ti]->getName());
+            }
+            std::cout << "]}" << (di + 1 < divisions.size() ? "," : "") << "\n";
+        }
+        std::cout << "  ],\n";
+    }
+
+    const bool hasPlayoffs = config.playoffs.enabled && config.outputPlayoffOdds &&
+                             playoffStructure.maxSeedsPerBracket > 0;
+
+    std::cout << "  \"teams\": [\n";
+    for (std::size_t ti = 0; ti < teams.size(); ++ti) {
+        const team* t = teams[ti];
+        const double pfpg = static_cast<double>(t->getPointsFor()) / std::max(1u, t->getGamesPlayed());
+        const double papg = static_cast<double>(t->getPointsAgainst()) / std::max(1u, t->getGamesPlayed());
+
+        std::cout << "    {\n";
+        std::cout << "      \"name\": " << jsonEscape(t->getName()) << ",\n";
+        std::cout << "      \"conference\": "
+                  << (t->getConference() ? jsonEscape(t->getConference()->getName()) : "null") << ",\n";
+        std::cout << "      \"division\": "
+                  << (t->getDivision() ? jsonEscape(t->getDivision()->getName()) : "null") << ",\n";
+        std::cout << "      \"pfpg\": " << std::fixed << std::setprecision(4) << pfpg << ",\n";
+        std::cout << "      \"papg\": " << std::fixed << std::setprecision(4) << papg;
+
+        if (config.outputRecordBuckets) {
+            std::cout << ",\n      \"record_buckets\": {";
+            bool firstBucket = true;
+            for (std::size_t i = 0; i < recordLabels.size(); ++i) {
+                if (!recordLabels[i].first) continue;
+                if (!firstBucket) std::cout << ", ";
+                firstBucket = false;
+                std::cout << jsonEscape(recordLabels[i].second) << ": " << t->getRecordBuckets()[i];
+            }
+            std::cout << "}";
+        }
+
+        if (config.outputPositionBuckets) {
+            std::cout << ",\n      \"position_scope\": "
+                      << jsonEscape(divisions.empty() ? "league" : "division") << ",\n";
+            std::cout << "      \"position_pcts\": [";
+            const auto& pb = t->getPositionBuckets();
+            for (std::size_t p = 0; p < pb.size(); ++p) {
+                if (p > 0) std::cout << ", ";
+                std::cout << std::fixed << std::setprecision(2) << pctValue(pb[p]);
+            }
+            std::cout << "]";
+        }
+
+        if (hasPlayoffs) {
+            std::cout << ",\n      \"playoffs\": {\n";
+            std::cout << "        \"made_playoffs_pct\": " << std::fixed << std::setprecision(2)
+                      << pctValue(t->getPlayoffBerths()) << ",\n";
+            std::cout << "        \"seed_pcts\": {";
+            const auto& sb = t->getSeedBuckets();
+            for (unsigned int s = 0; s < playoffStructure.maxSeedsPerBracket; ++s) {
+                if (s > 0) std::cout << ", ";
+                std::cout << jsonEscape("Seed" + std::to_string(s + 1)) << ": "
+                          << std::fixed << std::setprecision(2)
+                          << pctValue((s < sb.size()) ? sb[s] : 0u);
+            }
+            std::cout << "},\n";
+
+            std::cout << "        \"round_pcts\": {";
+            const auto& rb = t->getRoundBuckets();
+            bool firstRound = true;
+            for (std::size_t r = 1; r < playoffStructure.roundLabels.size(); ++r) {
+                if (!firstRound) std::cout << ", ";
+                firstRound = false;
+                std::cout << jsonEscape(playoffStructure.roundLabels[r]) << ": "
+                          << std::fixed << std::setprecision(2)
+                          << pctValue((r < rb.size()) ? rb[r] : 0u);
+            }
+            std::cout << "},\n";
+
+            std::cout << "        \"champion_pct\": " << std::fixed << std::setprecision(2)
+                      << pctValue(t->getChampionships()) << "\n";
+            std::cout << "      }";
+        }
+
+        std::cout << "\n    }" << (ti + 1 < teams.size() ? "," : "") << "\n";
+    }
+    std::cout << "  ]\n";
+    std::cout << "}\n";
+
+    std::cout.flags(savedFlags);
+    std::cout.precision(savedPrec);
+}
+
+void simulator::outputCsv() {
     if (config.outputRecordBuckets) {
         std::cout << "Team,";
         for (const auto& r : recordLabels) {

@@ -222,4 +222,47 @@ division* team::getDivision() const { return team_division; }
 void team::setConference(conference* conf) { team_conference = conf; }
 conference* team::getConference() const { return team_conference; }
 
+void team::copyRealStateFrom(const team& other) {
+    results = other.results;
+    projected_results.assign(other.projected_results.size(), 0);
+    num_results = other.num_results;
+    preseason_points_for = other.preseason_points_for;
+    preseason_points_against = other.preseason_points_against;
+    preseason_games_played = other.preseason_games_played;
+    points_for = other.points_for;
+    points_against = other.points_against;
+    real_shutouts = other.real_shutouts;
+    touchdowns_for = other.touchdowns_for;
+    touchdowns_against = other.touchdowns_against;
+    games_played = other.games_played;
+    manual_rating = other.manual_rating;
+    recordBuckets.assign(other.recordBuckets.size(), 0);
+    positionBuckets.assign(other.positionBuckets.size(), 0);
+    seedBuckets.assign(other.seedBuckets.size(), 0);
+    roundBuckets.assign(other.roundBuckets.size(), 0);
+    playoff_berths = 0;
+    championships = 0;
+}
+
+void team::mergeAccumulatedBucketsFrom(const team& other) {
+    const std::size_t rbSz = std::min(recordBuckets.size(), other.recordBuckets.size());
+    for (std::size_t i = 0; i < rbSz; ++i) {
+        recordBuckets[i] += other.recordBuckets[i];
+    }
+    const std::size_t pbSz = std::min(positionBuckets.size(), other.positionBuckets.size());
+    for (std::size_t i = 0; i < pbSz; ++i) {
+        positionBuckets[i] += other.positionBuckets[i];
+    }
+    const std::size_t sbSz = std::min(seedBuckets.size(), other.seedBuckets.size());
+    for (std::size_t i = 0; i < sbSz; ++i) {
+        seedBuckets[i] += other.seedBuckets[i];
+    }
+    const std::size_t rndSz = std::min(roundBuckets.size(), other.roundBuckets.size());
+    for (std::size_t i = 0; i < rndSz; ++i) {
+        roundBuckets[i] += other.roundBuckets[i];
+    }
+    playoff_berths += other.playoff_berths;
+    championships += other.championships;
+}
+
 } // namespace SIMULATOR

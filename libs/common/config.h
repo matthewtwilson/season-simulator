@@ -153,11 +153,12 @@ struct LeagueConfig {
     bool twoTeamOnlyH2h = false;
     FinalFallback finalFallback = FinalFallback::Alphabetical;
 
-    // Output configuration
+    // Output & execution configuration
     bool outputRecordBuckets = true;
     bool outputPositionBuckets = false;
     bool outputPlayoffOdds = false;
     OutputFormat outputFormat = OutputFormat::Csv;
+    unsigned int threads = 1;
 
     unsigned int maxPointsPerGame() const;
     static LeagueConfig makePreset(const std::string& name);

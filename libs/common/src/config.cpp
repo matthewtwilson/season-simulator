@@ -683,6 +683,15 @@ void LeagueConfig::applySettingLine(const std::string& rawLine, const std::strin
         return;
     }
 
+    if (key == "threads") {
+        unsigned int n = parseUint(value);
+        if (n == 0) {
+            throw std::invalid_argument("threads must be >= 1");
+        }
+        threads = n;
+        return;
+    }
+
     throw std::invalid_argument("Unknown setting key: " + key);
 }
 

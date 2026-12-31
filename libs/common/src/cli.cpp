@@ -38,6 +38,9 @@ std::vector<std::string> CliOptions::buildOverrideLines() const {
     if (format != "csv") {
         lines.push_back("output_format=" + format);
     }
+    if (threads > 1) {
+        lines.push_back("threads=" + std::to_string(threads));
+    }
     return lines;
 }
 

@@ -78,6 +78,9 @@ public:
     void setConference(conference* conf);
     conference* getConference() const;
 
+    void copyRealStateFrom(const team& other);
+    void mergeAccumulatedBucketsFrom(const team& other);
+
 protected:
     std::vector<unsigned int> recordBuckets;
     std::vector<unsigned int> positionBuckets;
